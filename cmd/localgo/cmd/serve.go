@@ -41,6 +41,7 @@ var (
 	servemaxFileSize    string
 	servemaxTotalSize   string
 	serveallowedSubnets []string
+	servewebUpload      bool
 )
 
 // ipcController backs the pkg/ipc control socket with live serve state.
@@ -172,6 +173,17 @@ var serveCmd = &cobra.Command{
 		}
 		if len(serveallowedSubnets) > 0 {
 			Cfg.AllowedSubnets = serveallowedSubnets
+		}
+		if servewebUpload {
+			Cfg.WebUpload = true
+			// The browser dropzone has no interactive prompt; require an
+			// explicit approval mechanism or fail closed when headless.
+			if !Cfg.AutoAccept && Cfg.PIN == "" && !serveipc {
+				if cli.IsContainer() {
+					return fmt.Errorf("--web-upload needs --pin or --auto-accept (or --ipc) in a headless environment")
+				}
+				cli.PrintWarning("Web upload is open without a PIN; use --pin or --auto-accept to silence this")
+			}
 		}
 
 		// Create download directory if it doesn't exist
@@ -366,6 +378,7 @@ func init() {
 	serveCmd.Flags().StringVar(&servemaxFileSize, "max-file-size", "", "Maximum size per received file (e.g. 500MB, 2GiB; 0 = unlimited)")
 	serveCmd.Flags().StringVar(&servemaxTotalSize, "max-total-size", "", "Maximum total size per transfer session (e.g. 2GB; 0 = unlimited)")
 	serveCmd.Flags().StringSliceVar(&serveallowedSubnets, "allow-subnet", nil, "Restrict clients to these CIDRs (repeatable; default allow all)")
+	serveCmd.Flags().BoolVar(&servewebUpload, "web-upload", false, "Enable the browser dropzone (GET /drop)")
 
 	serveCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if h := help.GetCommandHelp("serve"); h != nil {

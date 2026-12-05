@@ -238,6 +238,13 @@ func (s *Server) configureRoutes() {
 	// Root web landing page for browser access (fixes 404 on http://IP:PORT)
 	s.router.HandleFunc("GET /", downloadHandler.WebShareHandler)
 
+	if s.config.WebUpload {
+		webHandler := handlers.NewWebUploadHandler(s.config, receiveHandler, s.logger)
+		s.router.HandleFunc("GET /drop", webHandler.PageHandler)
+		s.router.HandleFunc("POST /api/localgo/web-upload", webHandler.UploadHandler)
+		s.router.HandleFunc("POST /api/localgo/web-text", webHandler.TextHandler)
+	}
+
 	s.logger.Info("Configured API routes.")
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/bethropolis/localgo/pkg/events"
 	"github.com/bethropolis/localgo/pkg/history"
 	"github.com/bethropolis/localgo/pkg/httputil"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/server/services"
 	"github.com/bethropolis/localgo/pkg/storage"
@@ -269,6 +270,152 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, dto.Size)
 	h.publishComplete(rawFileName, sender.Alias, sender.IP, destinationPath, dto.Size, dto.FileType)
 	w.WriteHeader(http.StatusOK)
+}
+
+// WebUploadResult reports what the web upload handler stored.
+type WebUploadResult struct {
+	Saved []string
+}
+
+// ReceiveWebUploads streams multipart parts to disk under the same limits,
+// conflict resolution and containment rules as the LocalSend /upload path.
+func (h *ReceiveHandler) ReceiveWebUploads(w http.ResponseWriter, r *http.Request, senderAlias, senderIP string) (*WebUploadResult, error) {
+	if h.config.MaxTotalSize > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, h.config.MaxTotalSize)
+	}
+
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return nil, fmt.Errorf("expected multipart/form-data: %w", err)
+	}
+
+	res := &WebUploadResult{}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return res, err
+		}
+		if part.FileName() == "" {
+			part.Close()
+			continue
+		}
+
+		name := sanitizeName(strings.ReplaceAll(part.FileName(), "\\", "/"))
+		if name == "" {
+			part.Close()
+			continue
+		}
+
+		dest, reserved, err := h.reserveWebDestination(name)
+		if err != nil {
+			part.Close()
+			return res, err
+		}
+		if dest == "" {
+			part.Close()
+			continue
+		}
+
+		var reader io.Reader = part
+		if h.config.MaxFileSize > 0 {
+			reader = io.LimitReader(part, h.config.MaxFileSize+1)
+		}
+		n, copyErr := saveStream(reader, dest, h.logger)
+		part.Close()
+		if copyErr != nil {
+			if reserved {
+				_ = os.Remove(dest)
+			}
+			return res, copyErr
+		}
+		if h.config.MaxFileSize > 0 && n > h.config.MaxFileSize {
+			_ = os.Remove(dest)
+			return res, fmt.Errorf("file %s exceeds the size limit", name)
+		}
+
+		res.Saved = append(res.Saved, dest)
+		h.logTransfer(senderAlias, senderIP, name, dest, n, "application/octet-stream", history.StatusReceived)
+		h.runExecHook(dest, name, senderAlias, senderIP, n)
+		h.publishComplete(name, senderAlias, senderIP, dest, n, "application/octet-stream")
+	}
+	return res, nil
+}
+
+// reserveWebDestination claims a destination for a web upload. It returns an
+// empty path when the file is skipped by conflict resolution.
+func (h *ReceiveHandler) reserveWebDestination(name string) (string, bool, error) {
+	base := filepath.Clean(filepath.Join(h.config.DownloadDir, name))
+	dir := filepath.Clean(h.config.DownloadDir)
+	if base == dir || !strings.HasPrefix(base, dir+string(filepath.Separator)) {
+		return "", false, fmt.Errorf("invalid filename")
+	}
+	if err := storage.EnsureDirExists(filepath.Dir(base)); err != nil {
+		return "", false, err
+	}
+	switch h.config.FileConflictResolve {
+	case "skip":
+		if _, err := os.Stat(base); err == nil {
+			return "", false, nil
+		}
+		f, err := os.OpenFile(base, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err != nil {
+			return "", false, err
+		}
+		f.Close()
+		return base, true, nil
+	case "overwrite":
+		return base, false, nil
+	default:
+		p, err := storage.ReserveDuplicateFilename(filepath.Dir(base), filepath.Base(base))
+		return p, err == nil, err
+	}
+}
+
+// saveStream copies src to dest, returning the byte count written.
+func saveStream(src io.Reader, dest string, logger *logging.Logger) (int64, error) {
+	out, err := os.Create(dest)
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(out, src)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return n, copyErr
+	}
+	if closeErr != nil {
+		return n, closeErr
+	}
+	if logger != nil {
+		logger.Debugf("Web upload saved %d bytes to %s", n, dest)
+	}
+	return n, nil
+}
+
+// ReceiveWebText handles text pasted into the web UI, routing it through the
+// clipboard when available and falling back to a file.
+func (h *ReceiveHandler) ReceiveWebText(w http.ResponseWriter, r *http.Request, senderAlias, senderIP string) error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTextSize))
+	if err != nil {
+		return err
+	}
+	text := string(body)
+	if text == "" {
+		return fmt.Errorf("empty text")
+	}
+	if !h.config.NoClipboard {
+		if err := clipboard.Write(text); err == nil {
+			h.logTransfer(senderAlias, senderIP, "<clipboard>", "<clipboard>", int64(len(text)), "text/plain", history.StatusClipboard)
+			return nil
+		}
+	}
+	dest, _, err := h.reserveWebDestination("clipboard.txt")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dest, []byte(text), 0600)
 }
 
 // progressEventStep is the minimum percent change between published progress
