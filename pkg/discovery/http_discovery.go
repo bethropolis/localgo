@@ -137,7 +137,8 @@ func (hd *HTTPDiscovery) RegisterWithDevice(ctx context.Context, ip net.IP, port
 }
 
 // tcpPreProbe performs a quick TCP dial to check if a host is reachable.
-func tcpPreProbe(ctx context.Context, ip net.IP, port int) bool {
+// TCPPreProbe quickly checks whether ip:port accepts a TCP connection.
+func TCPPreProbe(ctx context.Context, ip net.IP, port int) bool {
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
 	dialer := net.Dialer{Timeout: preProbeTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
@@ -168,7 +169,7 @@ func (hd *HTTPDiscovery) ScanNetwork(ctx context.Context, ips []net.IP, port int
 			defer func() { <-sem }()
 
 			// TCP pre-probe: 150ms dial to quickly eliminate dead IPs
-			if !tcpPreProbe(ctx, ip, port) {
+			if !TCPPreProbe(ctx, ip, port) {
 				return
 			}
 
