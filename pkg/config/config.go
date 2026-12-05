@@ -292,11 +292,10 @@ func newRandFromSeed(seed [32]byte) *mathrand.Rand {
 // ToRegisterDto converts Config to model.RegisterDto for discovery requests
 func (c *Config) ToRegisterDto() model.RegisterDto {
 	protocol := model.ProtocolTypeHTTP
-	fingerprint := c.RandomFingerprint
 	if c.HttpsEnabled {
 		protocol = model.ProtocolTypeHTTPS
-		fingerprint = c.SecurityContext.CertificateHash
 	}
+	fingerprint := c.GetFingerprint()
 	alias := c.Alias
 	deviceModel := c.DeviceModel
 	deviceType := c.DeviceType
@@ -319,10 +318,7 @@ func (c *Config) ToRegisterDto() model.RegisterDto {
 
 // ToInfoDto converts Config to model.InfoDto for discovery requests
 func (c *Config) ToInfoDto() model.InfoDto {
-	fingerprint := c.RandomFingerprint
-	if c.HttpsEnabled {
-		fingerprint = c.SecurityContext.CertificateHash
-	}
+	fingerprint := c.GetFingerprint()
 	alias := c.Alias
 	deviceModel := c.DeviceModel
 	deviceType := c.DeviceType

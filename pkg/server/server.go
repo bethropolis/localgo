@@ -228,6 +228,9 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	}
 
 	serverErrChan := make(chan error, 1)
+	// Capture the server locally: Shutdown clears s.httpServer, and the Serve
+	// goroutine must not read the field concurrently.
+	httpServer := s.httpServer
 
 	if s.config.HttpsEnabled {
 		s.logger.Infof("Starting HTTPS server on %s with alias %s", addr, s.config.Alias)
@@ -256,14 +259,14 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 		tlsListener := tls.NewListener(ln, s.httpServer.TLSConfig)
 
 		go func() {
-			if err := s.httpServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed {
+			if err := httpServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed {
 				serverErrChan <- err
 			}
 		}()
 	} else {
 		s.logger.Infof("Starting HTTP server on %s with alias %s", addr, s.config.Alias)
 		go func() {
-			if err := s.httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
+			if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 				serverErrChan <- err
 			}
 		}()

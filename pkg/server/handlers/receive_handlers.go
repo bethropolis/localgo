@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/clipboard"
@@ -208,7 +207,7 @@ func (h *ReceiveHandler) PrepareUploadHandlerV2(w http.ResponseWriter, r *http.R
 				os.Stderr.Sync()
 				h.logTransfer(sanitizedAlias, senderIP, "<clipboard>", "<clipboard>", int64(len(clipboardMessage)), "text/plain", history.StatusClipboard)
 				h.runExecHook("<clipboard>", "<clipboard>", sanitizedAlias, senderIP, int64(len(clipboardMessage)))
-				time.Sleep(1 * time.Second)
+				h.publishComplete("<clipboard>", sanitizedAlias, senderIP, "<clipboard>", int64(len(clipboardMessage)), "text/plain")
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -226,7 +225,7 @@ func (h *ReceiveHandler) PrepareUploadHandlerV2(w http.ResponseWriter, r *http.R
 		os.Stderr.Sync()
 		h.logTransfer(sanitizedAlias, senderIP, "clipboard.txt", clipboardFilePath, int64(len(clipboardMessage)), "text/plain", history.StatusClipboard)
 		h.runExecHook(clipboardFilePath, "clipboard.txt", sanitizedAlias, senderIP, int64(len(clipboardMessage)))
-		time.Sleep(1 * time.Second)
+		h.publishComplete("clipboard.txt", sanitizedAlias, senderIP, clipboardFilePath, int64(len(clipboardMessage)), "text/plain")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

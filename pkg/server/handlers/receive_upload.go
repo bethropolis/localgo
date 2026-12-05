@@ -164,7 +164,8 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 		}
 
 		// Fall-back: save the full stream as a file.
-		if err := h.saveTextAsFileTo(sender, reqSessionId, reqFileId, rawFileName, bodyReader, textBytes, modified, accessed, onProgress); err != nil {
+		savedPath, err := h.saveTextAsFileTo(sender, reqSessionId, reqFileId, rawFileName, bodyReader, textBytes, dto.Size, dto.SHA256, modified, accessed, onProgress)
+		if err != nil {
 			h.receiveService.FailFile(reqSessionId, reqFileId)
 			if strings.Contains(err.Error(), "invalid filename") {
 				httputil.RespondError(w, http.StatusBadRequest, "Invalid filename")
@@ -174,6 +175,7 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.receiveService.CompleteFile(reqSessionId, reqFileId)
+		h.publishComplete(rawFileName, sender.Alias, sender.IP, savedPath, dto.Size, dto.FileType)
 		if h.receiveService.GetSessionByID(reqSessionId) == nil {
 			h.openDownloadDir()
 		}
@@ -315,8 +317,8 @@ func (h *ReceiveHandler) publishComplete(fileName, senderAlias, senderIP, path s
 }
 
 // saveTextAsFileTo saves text content as a file when clipboard is unavailable or text is too large.
-// Returns nil on success; caller writes HTTP status and calls CompleteFile.
-func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId, reqFileId, rawFileName string, bodyReader io.Reader, textBytes []byte, modified, accessed *string, onProgress func(int64)) error {
+// It returns the saved path on success; the caller writes the HTTP status and calls CompleteFile.
+func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId, reqFileId, rawFileName string, bodyReader io.Reader, textBytes []byte, declaredSize int64, expectedSha256 *string, modified, accessed *string, onProgress func(int64)) (string, error) {
 	var combinedReader io.Reader
 	if int64(len(textBytes)) > maxTextSize {
 		combinedReader = io.MultiReader(bytes.NewReader(textBytes), bodyReader)
@@ -329,7 +331,7 @@ func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId,
 	downloadDir := filepath.Clean(h.config.DownloadDir)
 	if basePath == downloadDir || !strings.HasPrefix(basePath, downloadDir+string(filepath.Separator)) {
 		h.logger.Errorf("Path traversal attempt detected in text fallback: %s", rawFileName)
-		return fmt.Errorf("invalid filename")
+		return "", fmt.Errorf("invalid filename")
 	}
 
 	switch h.config.FileConflictResolve {
@@ -337,37 +339,37 @@ func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId,
 		destinationPath = basePath
 		if _, err := os.Stat(destinationPath); err == nil {
 			h.logger.Infof("Skipping text file %s (file_conflict_resolution=skip)", rawFileName)
-			return nil
+			return "", nil
 		}
 	case "overwrite":
 		destinationPath = basePath
 		if err := storage.EnsureDirExists(filepath.Dir(destinationPath)); err != nil {
-			return err
+			return "", err
 		}
 	default:
 		var err error
 		destinationPath, err = storage.ReserveDuplicateFilename(filepath.Dir(basePath), filepath.Base(basePath))
 		if err != nil {
-			return err
+			return "", err
 		}
 		reserved = true
 	}
 
 	savErr := storage.SaveStreamToFileWithMetadata(
-		combinedReader, destinationPath, int64(len(textBytes)), modified, accessed, nil, onProgress, h.logger,
+		combinedReader, destinationPath, declaredSize, modified, accessed, expectedSha256, onProgress, h.logger,
 	)
 	if savErr != nil {
 		if reserved {
 			_ = os.Remove(destinationPath)
 		}
 		h.logger.Errorf("Error saving text file %s: %v", rawFileName, savErr)
-		h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, int64(len(textBytes)), "text/plain", history.StatusFailed)
-		return fmt.Errorf("failed to save file: %w", savErr)
+		h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, declaredSize, "text/plain", history.StatusFailed)
+		return "", fmt.Errorf("failed to save file: %w", savErr)
 	}
 	h.logger.Infof("Saved text as file: %s", destinationPath)
-	h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, int64(len(textBytes)), "text/plain", history.StatusReceived)
-	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, int64(len(textBytes)))
-	return nil
+	h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, declaredSize, "text/plain", history.StatusReceived)
+	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, declaredSize)
+	return destinationPath, nil
 }
 
 // shutdownAwareReader aborts Read when the shutdown context is cancelled,

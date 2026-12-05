@@ -28,10 +28,14 @@ var sourceDefaults = map[string]any{
 }
 
 func newSource() *Source {
+	defaults := make(map[string]any, len(sourceDefaults))
+	for k, v := range sourceDefaults {
+		defaults[k] = v
+	}
 	return &Source{
 		file:      make(map[string]any),
 		overrides: make(map[string]any),
-		defaults:  sourceDefaults,
+		defaults:  defaults,
 	}
 }
 
@@ -211,7 +215,9 @@ func (s *Source) GetInt(key string) int {
 }
 
 // GetStringSlice returns the resolved value as a list of strings. A
-// comma-separated environment variable or a YAML scalar yields a single item.
+// comma-separated string (environment variable or YAML scalar) is split into
+// its individual items, matching how list settings such as static peers and
+// trusted fingerprints are documented.
 func (s *Source) GetStringSlice(key string) []string {
 	v, ok := s.raw(key)
 	if !ok {
@@ -227,10 +233,17 @@ func (s *Source) GetStringSlice(key string) []string {
 		}
 		return out
 	case string:
-		if t == "" {
+		if strings.TrimSpace(t) == "" {
 			return nil
 		}
-		return []string{t}
+		parts := strings.Split(t, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
 	default:
 		return []string{toString(t)}
 	}

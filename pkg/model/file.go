@@ -58,7 +58,7 @@ func (f *File) ToFileDto() FileDto {
 		sha256Ptr = &f.SHA256 // Assign address if SHA256 is calculated
 	}
 
-	modTime := time.Unix(0, f.LastModified).Format(time.RFC3339)
+	modTime := time.UnixMilli(f.LastModified).Format(time.RFC3339)
 	return FileDto{
 		ID:       f.ID,
 		FileName: f.Name,

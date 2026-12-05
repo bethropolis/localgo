@@ -242,3 +242,29 @@ func TestConfig_Constants(t *testing.T) {
 		t.Errorf("Expected ProtocolVersion '2.2', got '%s'", ProtocolVersion)
 	}
 }
+
+func TestSource_GetStringSlice_CommaSeparated(t *testing.T) {
+	s := NewSourceFromMap(map[string]any{
+		"static_peers": "10.0.0.1:53317, 10.0.0.2:53317",
+	})
+	got := s.GetStringSlice("static_peers")
+	want := []string{"10.0.0.1:53317", "10.0.0.2:53317"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("item %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestNewSource_DefaultsAreIsolated(t *testing.T) {
+	s1 := newSource()
+	s1.SetDefault("only_in_s1", 1)
+
+	s2 := newSource()
+	if s2.IsSet("only_in_s1") {
+		t.Error("SetDefault on one Source leaked into another")
+	}
+}

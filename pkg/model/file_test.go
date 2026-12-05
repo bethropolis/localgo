@@ -102,7 +102,7 @@ func TestToFileDto(t *testing.T) {
 			t.Errorf("failed to parse modified time %s: %v", *dto.Metadata.Modified, err)
 		} else {
 			// Convert back from UnixMilli to check
-			expectedTime := time.Unix(0, file.LastModified).Truncate(time.Second) // RFC3339 precision issues might happen
+			expectedTime := time.UnixMilli(file.LastModified).Truncate(time.Second) // RFC3339 precision issues might happen
 			if !parsedTime.Truncate(time.Second).Equal(expectedTime) {
 				t.Errorf("expected parsed time %v, got %v", expectedTime, parsedTime)
 			}
@@ -129,5 +129,22 @@ func TestDetermineFileType_Fallback(t *testing.T) {
 		if file.Type != tt.expected {
 			t.Errorf("expected %s for %s, got %s", tt.expected, tt.ext, file.Type)
 		}
+	}
+}
+
+func TestToFileDto_UsesMilliseconds(t *testing.T) {
+	modified := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := &model.File{LastModified: modified.UnixMilli()}
+
+	dto := f.ToFileDto()
+	if dto.Metadata == nil || dto.Metadata.Modified == nil {
+		t.Fatal("expected modified metadata")
+	}
+	parsed, err := time.Parse(time.RFC3339, *dto.Metadata.Modified)
+	if err != nil {
+		t.Fatalf("parse modified: %v", err)
+	}
+	if !parsed.Equal(modified) {
+		t.Errorf("modified = %v, want %v", parsed, modified)
 	}
 }
