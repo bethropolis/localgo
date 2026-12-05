@@ -42,11 +42,17 @@ func ShowMainUsage() {
 		{"serve", "Start the LocalGo server to receive files"},
 		{"share", "Share files so other devices can download them"},
 		{"send", "Send a file or clipboard text to another device"},
+		{"pull", "Download shared files from another device"},
 		{"discover", "Discover devices using multicast"},
 		{"scan", "Scan network for devices using HTTP"},
 		{"devices", "List recently discovered devices"},
+		{"drop", "Start a browser dropzone to receive files"},
 		{"history", "Show file transfer history log"},
 		{"stop", "Stop the running LocalGo daemon"},
+		{"ctl", "Control a running daemon over its IPC socket"},
+		{"trust", "Manage trusted device fingerprints"},
+		{"doctor", "Diagnose configuration, network, and integration issues"},
+		{"integrate", "Install file-manager integration"},
 		{"config", "Manage LocalGo configuration (get/set/add/remove/open/unset/list/path)"},
 		{"info", "Show device information"},
 		{"completion", "Generate shell completion scripts"},
@@ -155,6 +161,10 @@ func ShowMainUsage() {
 		{"LOCALSEND_TLS_CERT", "Custom TLS certificate path"},
 		{"LOCALSEND_TLS_KEY", "Custom TLS private key path"},
 		{"LOCALSEND_NOTIFICATION_CMD", "Custom notification command"},
+		{"LOCALSEND_MAX_BODY_SIZE", "Max request body size in bytes (0 = unlimited)"},
+		{"LOCALSEND_MAX_FILE_SIZE", "Max size per received file (e.g. 500MB; 0 = unlimited)"},
+		{"LOCALSEND_MAX_TOTAL_SIZE", "Max total size per transfer session (0 = unlimited)"},
+		{"LOCALSEND_ALLOWED_SUBNETS", "Comma-separated CIDRs allowed to reach the server (empty = all)"},
 	}
 
 	for _, env := range envVars {

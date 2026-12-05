@@ -33,6 +33,9 @@ A Go implementation of the LocalSend v2.2 protocol for secure, cross-platform fi
 - **Privacy Mode** - Anonymize device identity during discovery and transfer (`--private`)
 - **Metadata Preserved** - File timestamps preserved on transfer; EXIF/metadata stripping in private mode
 - **Cross-Platform** - Linux, macOS, Windows, and Android (Termux)
+- **Browser Dropzone** - Receive files from any browser with `localgo drop` (drag-drop, text, PIN)
+- **Diagnostics & Integration** - `localgo doctor` health checks and `localgo integrate` file-manager actions
+- **Controllable Daemon** - `localgo ctl` drives a running `serve --ipc` instance (status, peers, approve/reject, events)
 
 ## Quick Start
 
@@ -124,6 +127,19 @@ localgo share --file document.pdf --once
 
 # Share files for web download
 localgo share --file document.pdf
+
+# Receive files from a browser (dropzone)
+localgo drop --pin 1234
+
+# Pull files from another device
+localgo pull --from MyPhone
+
+# Control a running daemon
+localgo ctl status
+
+# Trust a device and run diagnostics
+localgo trust add MyPhone
+localgo doctor
 ```
 
 > [!TIP]
@@ -168,6 +184,9 @@ For full details on deployment, macvlan networking, read-only root filesystem, w
 | `LOCALSEND_BIND_ADDRESS` | (all) | Bind to specific IP address |
 | `LOCALSEND_STATIC_PEERS` | — | Comma-separated list of static peer IP:port |
 | `LOCALSEND_TRUSTED_FINGERPRINTS` | — | Comma-separated list of trusted device fingerprints |
+| `LOCALSEND_MAX_FILE_SIZE` | 0 | Max size per received file (e.g. `500MB`) |
+| `LOCALSEND_MAX_TOTAL_SIZE` | 0 | Max total size per transfer session |
+| `LOCALSEND_ALLOWED_SUBNETS` | (all) | Comma-separated CIDRs allowed to reach the server |
 
 ### Example
 
@@ -187,6 +206,12 @@ localgo serve
 | `discover` | Find devices via multicast |
 | `scan` | Find devices via HTTP scan |
 | `send` | Send files to a device |
+| `pull` | Download shared files from a device (alias `download`) |
+| `drop` | Start a browser dropzone to receive files |
+| `ctl` | Control a running daemon over its IPC socket |
+| `trust` | Manage trusted device fingerprints |
+| `doctor` | Diagnose configuration, network, and integration issues |
+| `integrate` | Install file-manager integration |
 | `info` | Show device information |
 | `devices` | List discovered devices |
 | `history` | Show transfer history log |

@@ -39,6 +39,9 @@ Trace features end-to-end across these boundaries:
   - Tiered discovery (`PeerCache` → `static_peers` → multicast + HTTP `/register` listener → subnet scan, skipped in `fast`/`--quick` mode).
   - TOFU fingerprint verification (`verify.go`) + TLS connection pinning (`VerifyConnection`).
   - `/prepare-upload` (with 401 PIN challenge + single TTY retry, or `pin_required` event in `--json` mode), concurrent uploads with 15s stall timeout (`IdleTimeoutReader`), and detached-context `/cancel` cleanup on failure/SIGINT.
+  - Optional `--verify` (SHA-256), `--retries` (transient/5xx only), `--rate-limit` (shared limiter), `-r/--recursive` + `--exclude`, and binary `--stdin --name`.
+  - Recipient matching (`target.go`): exact → case-insensitive → unique prefix/fingerprint → ambiguity error.
+- **Pull client (`pkg/pull/`):** reverse/download API client for `localgo pull` (device resolution, PIN, concurrent verified downloads).
 - **Discovery (`pkg/discovery/`):**
   - Multi-interface UDP multicast (`multicast.go`, `announce.go`), HTTP subnet/unicast probing (`http_discovery.go`), temporary HTTP `/register` listener for one-off discovery (`register_listener.go`), persistent 14-day / 50-entry LRU peer cache (`peercache.go`), and shared client TLS config (`tlsclient.go`).
 - **IPC & Events (`pkg/ipc/`, `pkg/events/`):**
@@ -48,6 +51,8 @@ Trace features end-to-end across these boundaries:
   - `pkg/storage`: buffered streaming saves, SHA-256 verification (`ErrChecksumMismatch` → HTTP 422), timestamp restoration, OS disk-space checks (`_unix.go`, `_windows.go`).
   - `pkg/metadata`: pure-stdlib JPEG (APP1/APP13) and PNG (`tEXt`/`zTXt`/`iTXt`/`eXIf`) stripping. In `--private` mode, `send` strips to a temporary copy (`StripTo`) without modifying the user's original file.
   - `pkg/clipboard`, `pkg/cli`, `pkg/network`: OS-gated via build tags (`_unix.go`, `_windows.go`, `_darwin.go`, `_android.go`, `_other.go`). Respect build tags when editing cross-platform code.
+  - `pkg/ratelimit`: stdlib token-bucket limiter (`NewReader`/`NewWriter`, shared limiter, context-aware).
+  - `pkg/doctor`: structured diagnostics (`localgo doctor`).
 
 ---
 

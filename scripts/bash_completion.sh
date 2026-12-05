@@ -696,6 +696,265 @@ _localgo_config()
     noun_aliases=()
 }
 
+_localgo_ctl_accept()
+{
+    last_command="localgo_ctl_accept"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_devices()
+{
+    last_command="localgo_ctl_devices"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_events()
+{
+    last_command="localgo_ctl_events"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--last-id=")
+    two_word_flags+=("--last-id")
+    local_nonpersistent_flags+=("--last-id")
+    local_nonpersistent_flags+=("--last-id=")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_pending()
+{
+    last_command="localgo_ctl_pending"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_reject()
+{
+    last_command="localgo_ctl_reject"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_status()
+{
+    last_command="localgo_ctl_status"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl_watch()
+{
+    last_command="localgo_ctl_watch"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_ctl()
+{
+    last_command="localgo_ctl"
+
+    command_aliases=()
+
+    commands=()
+    commands+=("accept")
+    commands+=("devices")
+    commands+=("events")
+    commands+=("pending")
+    commands+=("reject")
+    commands+=("status")
+    commands+=("watch")
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--json")
+    flags+=("--socket=")
+    two_word_flags+=("--socket")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _localgo_devices()
 {
     last_command="localgo_devices"
@@ -778,6 +1037,95 @@ _localgo_docker-start()
     flags_with_completion=()
     flags_completion=()
 
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_doctor()
+{
+    last_command="localgo_doctor"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--json")
+    local_nonpersistent_flags+=("--json")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    local_nonpersistent_flags+=("--port")
+    local_nonpersistent_flags+=("--port=")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_drop()
+{
+    last_command="localgo_drop"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--auto-accept")
+    local_nonpersistent_flags+=("--auto-accept")
+    flags+=("--dir=")
+    two_word_flags+=("--dir")
+    local_nonpersistent_flags+=("--dir")
+    local_nonpersistent_flags+=("--dir=")
+    flags+=("--expires=")
+    two_word_flags+=("--expires")
+    local_nonpersistent_flags+=("--expires")
+    local_nonpersistent_flags+=("--expires=")
+    flags+=("--https")
+    local_nonpersistent_flags+=("--https")
+    flags+=("--max-file-size=")
+    two_word_flags+=("--max-file-size")
+    local_nonpersistent_flags+=("--max-file-size")
+    local_nonpersistent_flags+=("--max-file-size=")
+    flags+=("--pin=")
+    two_word_flags+=("--pin")
+    local_nonpersistent_flags+=("--pin")
+    local_nonpersistent_flags+=("--pin=")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    local_nonpersistent_flags+=("--port")
+    local_nonpersistent_flags+=("--port=")
+    flags+=("--quiet")
+    local_nonpersistent_flags+=("--quiet")
     flags+=("--config=")
     two_word_flags+=("--config")
     flags+=("--json")
@@ -917,6 +1265,195 @@ _localgo_info()
     noun_aliases=()
 }
 
+_localgo_integrate_install()
+{
+    last_command="localgo_integrate_install"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--yes")
+    local_nonpersistent_flags+=("--yes")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--dry-run")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_integrate_status()
+{
+    last_command="localgo_integrate_status"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--dry-run")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_integrate_uninstall()
+{
+    last_command="localgo_integrate_uninstall"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--dry-run")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_integrate()
+{
+    last_command="localgo_integrate"
+
+    command_aliases=()
+
+    commands=()
+    commands+=("install")
+    commands+=("status")
+    commands+=("uninstall")
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--dry-run")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_pull()
+{
+    last_command="localgo_pull"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--all")
+    local_nonpersistent_flags+=("--all")
+    flags+=("--concurrency=")
+    two_word_flags+=("--concurrency")
+    local_nonpersistent_flags+=("--concurrency")
+    local_nonpersistent_flags+=("--concurrency=")
+    flags+=("--dir=")
+    two_word_flags+=("--dir")
+    local_nonpersistent_flags+=("--dir")
+    local_nonpersistent_flags+=("--dir=")
+    flags+=("--file=")
+    two_word_flags+=("--file")
+    local_nonpersistent_flags+=("--file")
+    local_nonpersistent_flags+=("--file=")
+    flags+=("--from=")
+    two_word_flags+=("--from")
+    local_nonpersistent_flags+=("--from")
+    local_nonpersistent_flags+=("--from=")
+    flags+=("--json")
+    local_nonpersistent_flags+=("--json")
+    flags+=("--pin=")
+    two_word_flags+=("--pin")
+    local_nonpersistent_flags+=("--pin")
+    local_nonpersistent_flags+=("--pin=")
+    flags+=("--port=")
+    two_word_flags+=("--port")
+    local_nonpersistent_flags+=("--port")
+    local_nonpersistent_flags+=("--port=")
+    flags+=("--rate-limit=")
+    two_word_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit=")
+    flags+=("--timeout=")
+    two_word_flags+=("--timeout")
+    local_nonpersistent_flags+=("--timeout")
+    local_nonpersistent_flags+=("--timeout=")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
 _localgo_scan()
 {
     last_command="localgo_scan"
@@ -987,6 +1524,10 @@ _localgo_send()
     two_word_flags+=("--concurrency")
     local_nonpersistent_flags+=("--concurrency")
     local_nonpersistent_flags+=("--concurrency=")
+    flags+=("--exclude=")
+    two_word_flags+=("--exclude")
+    local_nonpersistent_flags+=("--exclude")
+    local_nonpersistent_flags+=("--exclude=")
     flags+=("--file=")
     two_word_flags+=("--file")
     local_nonpersistent_flags+=("--file")
@@ -1001,6 +1542,10 @@ _localgo_send()
     local_nonpersistent_flags+=("--ip=")
     flags+=("--json")
     local_nonpersistent_flags+=("--json")
+    flags+=("--name=")
+    two_word_flags+=("--name")
+    local_nonpersistent_flags+=("--name")
+    local_nonpersistent_flags+=("--name=")
     flags+=("--pin=")
     two_word_flags+=("--pin")
     local_nonpersistent_flags+=("--pin")
@@ -1013,6 +1558,18 @@ _localgo_send()
     flags+=("-q")
     local_nonpersistent_flags+=("--quick")
     local_nonpersistent_flags+=("-q")
+    flags+=("--rate-limit=")
+    two_word_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit=")
+    flags+=("--recursive")
+    flags+=("-r")
+    local_nonpersistent_flags+=("--recursive")
+    local_nonpersistent_flags+=("-r")
+    flags+=("--retries=")
+    two_word_flags+=("--retries")
+    local_nonpersistent_flags+=("--retries")
+    local_nonpersistent_flags+=("--retries=")
     flags+=("--stdin")
     local_nonpersistent_flags+=("--stdin")
     flags+=("--timeout=")
@@ -1025,6 +1582,8 @@ _localgo_send()
     flags_completion+=("__localgo_handle_go_custom_completion")
     local_nonpersistent_flags+=("--to")
     local_nonpersistent_flags+=("--to=")
+    flags+=("--verify")
+    local_nonpersistent_flags+=("--verify")
     flags+=("--zip")
     flags+=("-z")
     local_nonpersistent_flags+=("--zip")
@@ -1061,6 +1620,10 @@ _localgo_serve()
     two_word_flags+=("--alias")
     local_nonpersistent_flags+=("--alias")
     local_nonpersistent_flags+=("--alias=")
+    flags+=("--allow-subnet=")
+    two_word_flags+=("--allow-subnet")
+    local_nonpersistent_flags+=("--allow-subnet")
+    local_nonpersistent_flags+=("--allow-subnet=")
     flags+=("--auto-accept")
     local_nonpersistent_flags+=("--auto-accept")
     flags+=("--daemon")
@@ -1091,6 +1654,14 @@ _localgo_serve()
     local_nonpersistent_flags+=("--interval=")
     flags+=("--ipc")
     local_nonpersistent_flags+=("--ipc")
+    flags+=("--max-file-size=")
+    two_word_flags+=("--max-file-size")
+    local_nonpersistent_flags+=("--max-file-size")
+    local_nonpersistent_flags+=("--max-file-size=")
+    flags+=("--max-total-size=")
+    two_word_flags+=("--max-total-size")
+    local_nonpersistent_flags+=("--max-total-size")
+    local_nonpersistent_flags+=("--max-total-size=")
     flags+=("--no-clipboard")
     local_nonpersistent_flags+=("--no-clipboard")
     flags+=("--open")
@@ -1105,6 +1676,8 @@ _localgo_serve()
     local_nonpersistent_flags+=("--port=")
     flags+=("--quiet")
     local_nonpersistent_flags+=("--quiet")
+    flags+=("--web-upload")
+    local_nonpersistent_flags+=("--web-upload")
     flags+=("--config=")
     two_word_flags+=("--config")
     flags+=("--json")
@@ -1148,6 +1721,10 @@ _localgo_share()
     two_word_flags+=("--exec")
     local_nonpersistent_flags+=("--exec")
     local_nonpersistent_flags+=("--exec=")
+    flags+=("--expires=")
+    two_word_flags+=("--expires")
+    local_nonpersistent_flags+=("--expires")
+    local_nonpersistent_flags+=("--expires=")
     flags+=("--file=")
     two_word_flags+=("--file")
     local_nonpersistent_flags+=("--file")
@@ -1164,6 +1741,10 @@ _localgo_share()
     two_word_flags+=("--iface")
     local_nonpersistent_flags+=("--iface")
     local_nonpersistent_flags+=("--iface=")
+    flags+=("--max-downloads=")
+    two_word_flags+=("--max-downloads")
+    local_nonpersistent_flags+=("--max-downloads")
+    local_nonpersistent_flags+=("--max-downloads=")
     flags+=("--no-clipboard")
     local_nonpersistent_flags+=("--no-clipboard")
     flags+=("--once")
@@ -1178,6 +1759,10 @@ _localgo_share()
     local_nonpersistent_flags+=("--port=")
     flags+=("--quiet")
     local_nonpersistent_flags+=("--quiet")
+    flags+=("--rate-limit=")
+    two_word_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit")
+    local_nonpersistent_flags+=("--rate-limit=")
     flags+=("--zip")
     local_nonpersistent_flags+=("--zip")
     flags+=("--config=")
@@ -1212,6 +1797,127 @@ _localgo_stop()
     flags+=("--config=")
     two_word_flags+=("--config")
     flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_trust_add()
+{
+    last_command="localgo_trust_add"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--yes")
+    local_nonpersistent_flags+=("--yes")
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_trust_list()
+{
+    last_command="localgo_trust_list"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_trust_remove()
+{
+    last_command="localgo_trust_remove"
+
+    command_aliases=()
+
+    commands=()
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--config=")
+    two_word_flags+=("--config")
+    flags+=("--json")
+    flags+=("--no-color")
+    flags+=("--private")
+    flags+=("-p")
+    flags+=("--verbose")
+    flags+=("--version")
+    flags+=("-v")
+
+    must_have_one_flag=()
+    must_have_one_noun=()
+    noun_aliases=()
+}
+
+_localgo_trust()
+{
+    last_command="localgo_trust"
+
+    command_aliases=()
+
+    commands=()
+    commands+=("add")
+    commands+=("list")
+    commands+=("remove")
+
+    flags=()
+    two_word_flags=()
+    local_nonpersistent_flags=()
+    flags_with_completion=()
+    flags_completion=()
+
+    flags+=("--json")
+    flags+=("--config=")
+    two_word_flags+=("--config")
     flags+=("--no-color")
     flags+=("--private")
     flags+=("-p")
@@ -1262,18 +1968,28 @@ _localgo_root_command()
     commands=()
     commands+=("completion")
     commands+=("config")
+    commands+=("ctl")
     commands+=("devices")
     commands+=("discover")
     commands+=("docker-start")
+    commands+=("doctor")
+    commands+=("drop")
     commands+=("health")
     commands+=("help")
     commands+=("history")
     commands+=("info")
+    commands+=("integrate")
+    commands+=("pull")
+    if [[ -z "${BASH_VERSION:-}" || "${BASH_VERSINFO[0]:-}" -gt 3 ]]; then
+        command_aliases+=("download")
+        aliashash["download"]="pull"
+    fi
     commands+=("scan")
     commands+=("send")
     commands+=("serve")
     commands+=("share")
     commands+=("stop")
+    commands+=("trust")
     commands+=("version")
 
     flags=()
