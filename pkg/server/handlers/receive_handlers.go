@@ -339,37 +339,7 @@ func (h *ReceiveHandler) CancelHandler(w http.ResponseWriter, r *http.Request) {
 	if session != nil {
 		h.logger.Infof("Canceling session %s at user request.", reqSessionId)
 		h.receiveService.CloseSession(reqSessionId)
-		if h.config.OpenDir && !cli.IsContainer() {
-			go func() {
-				var cmd string
-				var args []string
-				// On Android/Termux, prefer termux-open so the directory opens
-				// in a file manager rather than failing under XDG.
-				// (termux-* tools only exist on Android; skip the PATH scan elsewhere.)
-				if runtime.GOOS == "android" {
-					if _, err := exec.LookPath("termux-open"); err == nil {
-						cmd = "termux-open"
-						args = []string{h.config.DownloadDir}
-					}
-				}
-				if cmd == "" {
-					if runtime.GOOS == "windows" {
-						cmd = "explorer.exe"
-						args = []string{h.config.DownloadDir}
-					} else if runtime.GOOS == "darwin" {
-						cmd = "open"
-						args = []string{h.config.DownloadDir}
-					} else if _, err := exec.LookPath("xdg-open"); err == nil {
-						cmd = "xdg-open"
-						args = []string{h.config.DownloadDir}
-					} else {
-						h.logger.Debugf("No opener found in PATH, skip opening download dir")
-						return
-					}
-					exec.Command(cmd, args...).Run()
-				}
-			}()
-		}
+		h.openDownloadDir()
 	} else {
 		// Session is already gone (completed or previously cancelled).
 		// The LocalSend protocol always sends /cancel as a cleanup step after a
@@ -388,4 +358,40 @@ func sanitizeName(name string) string {
 		}
 		return r
 	}, name)
+}
+
+// openDownloadDir opens the download directory in the platform file manager
+// when --open is set. It runs asynchronously and never blocks a transfer.
+func (h *ReceiveHandler) openDownloadDir() {
+	if !h.config.OpenDir || cli.IsContainer() {
+		return
+	}
+	go func() {
+		var cmd string
+		var args []string
+		// On Android/Termux, prefer termux-open so the directory opens in a
+		// file manager rather than failing under XDG.
+		if runtime.GOOS == "android" {
+			if _, err := exec.LookPath("termux-open"); err == nil {
+				cmd, args = "termux-open", []string{h.config.DownloadDir}
+			}
+		}
+		if cmd == "" {
+			switch runtime.GOOS {
+			case "windows":
+				cmd, args = "explorer.exe", []string{h.config.DownloadDir}
+			case "darwin":
+				cmd, args = "open", []string{h.config.DownloadDir}
+			default:
+				if _, err := exec.LookPath("xdg-open"); err != nil {
+					h.logger.Debugf("No opener found in PATH, skip opening download dir")
+					return
+				}
+				cmd, args = "xdg-open", []string{h.config.DownloadDir}
+			}
+		}
+		if err := exec.Command(cmd, args...).Run(); err != nil {
+			h.logger.Debugf("Failed to open download dir with %s: %v", cmd, err)
+		}
+	}()
 }

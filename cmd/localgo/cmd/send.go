@@ -17,12 +17,12 @@ import (
 	"github.com/bethropolis/localgo/pkg/clipboard"
 	"github.com/bethropolis/localgo/pkg/discovery"
 	"github.com/bethropolis/localgo/pkg/help"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
 	"github.com/bethropolis/localgo/pkg/send"
 	"github.com/charmbracelet/huh/spinner"
 	"github.com/spf13/cobra"
-	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 var (
@@ -141,6 +141,24 @@ var sendCmd = &cobra.Command{
 		}
 		files = processedFiles
 
+		// Apply flag overrides before any send path so --ip and interactive
+		// sends honour --pin/--iface/--quick/--alias/--concurrency too.
+		if sendalias != "" {
+			Cfg.Alias = sendalias
+		}
+		if sendconcurrency > 0 {
+			Cfg.Concurrency = sendconcurrency
+		}
+		if sendmulticastiface != "" {
+			Cfg.MulticastInterface = sendmulticastiface
+		}
+		if sendquick {
+			Cfg.DiscoveryStrategy = "fast"
+		}
+		if sendpin != "" {
+			Cfg.PIN = sendpin
+		}
+
 		// Direct send via --ip: skip discovery entirely
 		if sendip != "" {
 			host, portStr, err := net.SplitHostPort(sendip)
@@ -181,11 +199,26 @@ var sendCmd = &cobra.Command{
 				Port:  port,
 			}
 
-			if sendalias != "" {
-				Cfg.Alias = sendalias
+			// Ctrl+C/SIGTERM cancels the transfer; the send pipeline then
+			// releases the receiver's session via /cancel.
+			ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stopSignals()
+			ctx, cancel := context.WithTimeout(ctx, time.Duration(sendtimeout)*time.Second)
+			defer cancel()
+
+			// Resolve protocol and fingerprint before the TOFU check: with an
+			// empty fingerprint the check below would silently pass and a
+			// changed certificate would be accepted.
+			if probed, probeErr := discovery.NewHTTPDiscovery(nil, Cfg.ToRegisterDto(), nil, sendLogger).FetchDeviceInfo(ctx, parsedIP, port); probeErr == nil && probed != nil {
+				device.Protocol = probed.Protocol
+				device.Fingerprint = probed.Fingerprint
+				if probed.Alias != "" {
+					device.Alias = probed.Alias
+				}
 			}
-			if sendconcurrency > 0 {
-				Cfg.Concurrency = sendconcurrency
+			peerCache := discovery.NewPeerCache(sendLogger)
+			if err := send.VerifyDeviceFingerprint(peerCache, device); err != nil {
+				return err
 			}
 
 			totalFiles := len(files) + len(sendOpts)
@@ -209,30 +242,14 @@ var sendCmd = &cobra.Command{
 			}
 			cli.PrintInfo("From: %s", fromAlias)
 
-			// Ctrl+C/SIGTERM cancels the transfer; the send pipeline then
-		// releases the receiver's session via /cancel.
-		ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stopSignals()
-		ctx, cancel := context.WithTimeout(ctx, time.Duration(sendtimeout)*time.Second)
-			defer cancel()
-
-			// TOFU check: verify cached fingerprint matches before connecting
-		if device.Fingerprint != "" {
-			pc := discovery.NewPeerCache(sendLogger)
-			if err := send.VerifyDeviceFingerprint(pc, device); err != nil {
-				return err
-			}
-		}
-
-		if err := send.SendToDevice(ctx, Cfg, device, files, sendLogger, sendOpts...); err != nil {
+			if err := send.SendToDevice(ctx, Cfg, device, files, sendLogger, sendOpts...); err != nil {
 				return fmt.Errorf("failed to send files: %w", err)
-		}
+			}
 
-		// Save fingerprint for TOFU on subsequent connections
-		if device.Fingerprint != "" {
-			pc := discovery.NewPeerCache(sendLogger)
-			pc.Save(device)
-		}
+			// Save fingerprint for TOFU on subsequent connections
+			if device.Fingerprint != "" {
+				peerCache.Save(device)
+			}
 
 			cli.PrintSuccess("Files sent successfully!")
 			return nil
@@ -321,15 +338,6 @@ var sendCmd = &cobra.Command{
 		if sendconcurrency > 0 {
 			Cfg.Concurrency = sendconcurrency
 		}
-		if sendmulticastiface != "" {
-			Cfg.MulticastInterface = sendmulticastiface
-		}
-		if sendquick {
-			Cfg.DiscoveryStrategy = "fast"
-		}
-		if sendpin != "" {
-			Cfg.PIN = sendpin
-		}
 
 		cli.PrintHeader(fmt.Sprintf("Sending %d files", len(files)))
 		for _, file := range files {
@@ -354,6 +362,9 @@ var sendCmd = &cobra.Command{
 		if selectedDevice != nil {
 			cli.PrintInfo("To: %s (%s:%d)", selectedDevice.Alias, selectedDevice.IP, selectedDevice.Port)
 			cli.PrintInfo("From: %s", fromAlias)
+			if err := send.VerifyDeviceFingerprint(discovery.NewPeerCache(sendLogger), selectedDevice); err != nil {
+				return err
+			}
 			err = send.SendToDevice(ctx, Cfg, selectedDevice, files, sendLogger, sendOpts...)
 		} else {
 			cli.PrintInfo("To: %s", target)

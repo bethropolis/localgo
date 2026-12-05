@@ -37,6 +37,10 @@ type Server struct {
 	historyLog      *history.Logger // closed in Shutdown()
 	shutdownCtx     context.Context
 	shutdownCancel  context.CancelFunc
+	// runCtx is cancelled to ask Start to shut down (e.g. share --once after
+	// the first download) without racing on httpServer.
+	runCtx    context.Context
+	runCancel context.CancelFunc
 	// transferHook, when set before Start, routes transfer accept/reject
 	// decisions to an external controller (pkg/ipc) instead of the
 	// interactive terminal prompt.
@@ -64,6 +68,14 @@ func (s *Server) PendingRegistry() *handlers.PendingRegistry {
 	return s.pendingRegistry
 }
 
+// RequestShutdown asks a running Start loop to shut down. Safe to call from
+// HTTP handlers (e.g. share --once after the first download).
+func (s *Server) RequestShutdown() {
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+}
+
 // NewServer creates a new Server instance.
 func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	httputil.SetLogger(logger)
@@ -72,6 +84,7 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	sendService := services.NewSendService()
 	registryService := services.NewRegistryService()
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	runCtx, runCancel := context.WithCancel(context.Background())
 	return &Server{
 		config:          cfg,
 		router:          router,
@@ -81,6 +94,8 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 		logger:          logger,
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
+		runCtx:          runCtx,
+		runCancel:       runCancel,
 	}
 }
 
@@ -162,14 +177,7 @@ func (s *Server) configureRoutes() {
 
 	// Download Handlers
 	downloadHandler := handlers.NewDownloadHandler(s.config, s.sendService, s.logger)
-	downloadHandler.SetShutdownFn(func() {
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			if s.httpServer != nil {
-				s.httpServer.Close()
-			}
-		}()
-	})
+	downloadHandler.SetShutdownFn(s.RequestShutdown)
 	s.router.HandleFunc("POST /api/localsend/v2/prepare-download", downloadHandler.PrepareDownloadHandler)
 	s.router.HandleFunc("GET /api/localsend/v2/download", downloadHandler.DownloadHandler)
 
@@ -266,14 +274,15 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 		readyChan <- struct{}{}
 	}
 
-	// Wait for context cancellation or server error
+	// Wait for context cancellation, an explicit shutdown request, or server error
 	select {
 	case err := <-serverErrChan:
 		return fmt.Errorf("server failed to start: %w", err)
 	case <-ctx.Done():
-		s.logger.Info("Server shutting down...")
-		return s.Shutdown(context.Background())
+	case <-s.runCtx.Done():
 	}
+	s.logger.Info("Server shutting down...")
+	return s.Shutdown(context.Background())
 }
 
 // Shutdown gracefully shuts down the server.

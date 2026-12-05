@@ -150,3 +150,19 @@ func TestWithRemoteNameOption(t *testing.T) {
 		t.Errorf("expected b.zip, got %q", sc.remoteNames["/tmp/a.zip"])
 	}
 }
+
+func TestUniqueAnonymizedName(t *testing.T) {
+	used := make(map[string]int)
+	got := []string{
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("document.pdf", used),
+	}
+	want := []string{"image.jpg", "image-1.jpg", "image-2.jpg", "document.pdf"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("name %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

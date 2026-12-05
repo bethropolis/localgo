@@ -1,9 +1,15 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/bethropolis/localgo/pkg/config"
+	"github.com/bethropolis/localgo/pkg/history"
+	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 func TestSecurityMiddleware_Origin(t *testing.T) {
@@ -46,5 +52,39 @@ func TestSecurityMiddleware_Origin(t *testing.T) {
 				t.Errorf("origin %q: got %d, want %d", tt.origin, w.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestServer_RequestShutdownStopsStart(t *testing.T) {
+	cfg := &config.Config{
+		Port:         0,
+		HttpsEnabled: false,
+		DownloadDir:  t.TempDir(),
+		HistoryFile:  history.DisabledSentinel,
+		Alias:        "test",
+	}
+	srv := NewServer(cfg, logging.NewQuiet())
+
+	ready := make(chan struct{}, 1)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Start(context.Background(), ready) }()
+
+	select {
+	case <-ready:
+	case err := <-errCh:
+		t.Fatalf("server failed before becoming ready: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not become ready")
+	}
+
+	srv.RequestShutdown()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Start returned error after shutdown request: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start did not return after RequestShutdown")
 	}
 }

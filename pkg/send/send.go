@@ -99,7 +99,11 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 	// --- Tier 1: Cache Probe (400ms) ---
 	logger.Info("Probing cached peers...")
 	cacheCtx, cancelCache := context.WithTimeout(ctx, 400*time.Millisecond)
+	// ProbeCached calls the callback from one goroutine per peer.
+	var targetMu sync.Mutex
 	discovery.ProbeCached(cacheCtx, peerCache, func(device *model.Device) {
+		targetMu.Lock()
+		defer targetMu.Unlock()
 		if device.Alias == recipientAlias && targetDevice == nil {
 			targetDevice = device
 		}
@@ -171,7 +175,20 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 
 	multicastCtx, cancelMulticast := context.WithTimeout(ctx, 1200*time.Millisecond)
 
-	err := discoverySvc.Start(multicastCtx, cfg.ToMulticastDto(false))
+	// Official LocalSend clients answer an announcement with an HTTP
+	// /register request rather than UDP, so listen for it and advertise the
+	// listener's port. Without this, Tier 2 misses those devices and falls
+	// through to the slow subnet scan.
+	announceDto := cfg.ToMulticastDto(false)
+	if listener, listenErr := discovery.StartRegisterListenerForConfig(cfg, discoverySvc.AddDevice); listenErr != nil {
+		logger.Warnf("Cannot receive HTTP register replies: %v", listenErr)
+	} else {
+		defer listener.Close()
+		announceDto.Port = listener.Port
+		announceDto.Protocol = listener.Protocol
+	}
+
+	err := discoverySvc.Start(multicastCtx, announceDto)
 	if err != nil {
 		logger.Warnf("Multicast start failed: %v", err)
 	}
@@ -374,6 +391,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 	filesDtoMap := make(map[string]model.FileDto)
 	filePathMap := make(map[string]string)
 	memReaders := make(map[string]*memReadSeekCloser)
+	usedNames := make(map[string]int)
 
 	for filePath, remoteName := range fileMap {
 		fileInfo, err := os.Stat(filePath)
@@ -392,7 +410,8 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		contentType := http.DetectContentType(buffer[:n])
 
 		if cfg.Private {
-			remoteName = anonymizeFileName(contentType)
+			remoteName = uniqueAnonymizedName(anonymizeFileName(contentType), usedNames)
+			fileMap[filePath] = remoteName
 		}
 
 		modTime := fileInfo.ModTime().Format(time.RFC3339)
@@ -420,7 +439,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		contentType := "text/plain"
 
 		if cfg.Private {
-			remoteName = anonymizeFileName(contentType)
+			remoteName = uniqueAnonymizedName(anonymizeFileName(contentType), usedNames)
 		}
 
 		preview := string(mf.content)
@@ -699,5 +718,3 @@ func releaseReceiverSession(client *http.Client, device *model.Device, scheme, s
 	logger.Infof("Cancelled session %s on receiver (%s)", sessionID, resp.Status)
 	cli.EmitEvent(cli.IPCEvent{Type: cli.EventTransferCancelled, Data: map[string]string{"sessionId": sessionID}})
 }
-
-
