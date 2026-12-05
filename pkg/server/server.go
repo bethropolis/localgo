@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -94,19 +95,35 @@ func securityMiddleware(next http.Handler) http.Handler {
 
 		// Block cross-origin requests from external websites.
 		// Native LocalSend clients never send an Origin header.
-		if origin := r.Header.Get("Origin"); origin != "" {
-			host := r.Host
-			if !strings.HasPrefix(origin, "http://"+host) && !strings.HasPrefix(origin, "https://"+host) &&
-				!strings.HasPrefix(origin, "http://localhost") && !strings.HasPrefix(origin, "https://localhost") &&
-				!strings.HasPrefix(origin, "http://127.0.0.1") && !strings.HasPrefix(origin, "https://127.0.0.1") &&
-				!strings.HasPrefix(origin, "http://[::1]") && !strings.HasPrefix(origin, "https://[::1]") {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
+		if origin := r.Header.Get("Origin"); origin != "" && !isAllowedOrigin(origin, r.Host) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isAllowedOrigin reports whether a browser Origin header may reach the
+// server. The Origin's host must exactly match the request host or be a
+// loopback host; prefix matching is deliberately avoided so origins like
+// "http://localhost.evil.com" are rejected.
+func isAllowedOrigin(origin, requestHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if strings.EqualFold(u.Host, requestHost) {
+		return true
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // configureRoutes sets up the API routes.

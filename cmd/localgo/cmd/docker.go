@@ -38,7 +38,9 @@ execs serve directly without any permission changes.`,
 				fmt.Fprintf(os.Stderr, "docker-start: failed to create %s: %v\n", dir, err)
 				return err
 			}
-			if err := os.Chown(dir, puid, pgid); err != nil {
+			// Recurse: files written into the mounted volume (context.json,
+			// downloaded files) must also belong to the runtime user.
+			if err := chownRecursive(dir, puid, pgid); err != nil {
 				fmt.Fprintf(os.Stderr, "docker-start: chown %s: %v\n", dir, err)
 				return err
 			}
@@ -51,6 +53,16 @@ execs serve directly without any permission changes.`,
 		fmt.Printf("docker-start: running as UID %d / GID %d\n", puid, pgid)
 		return execServe(args)
 	},
+}
+
+// chownRecursive changes ownership of root and everything beneath it.
+func chownRecursive(root string, uid, gid int) error {
+	return filepath.Walk(root, func(path string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chown(path, uid, gid)
+	})
 }
 
 func execServe(args []string) error {

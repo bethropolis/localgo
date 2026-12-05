@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bethropolis/localgo/pkg/config"
@@ -170,6 +171,32 @@ func TestDiscoveryHandler_RegisterHandler_MalformedBody(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("Expected status 400, got %d", w.Code)
+	}
+}
+
+func TestDiscoveryHandler_RegisterHandler_OversizedBody(t *testing.T) {
+	secCtx := &crypto.StoredSecurityContext{
+		CertificateHash: "testfingerprint123",
+	}
+
+	cfg := &config.Config{
+		Alias:           "TestDevice",
+		HttpsEnabled:    true,
+		SecurityContext: secCtx,
+	}
+
+	handler := NewDiscoveryHandler(cfg, services.NewRegistryService(), services.NewSendService(), testLogger)
+
+	// Valid JSON shape padded past the 64 KB cap.
+	body := []byte(`{"alias":"` + strings.Repeat("a", 70*1024) + `"}`)
+	req := httptest.NewRequest(http.MethodPost, "/register", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	handler.RegisterHandler(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400 for oversized body, got %d", w.Code)
 	}
 }
 
