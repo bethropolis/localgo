@@ -79,9 +79,9 @@ services:
       # Optional: Use a custom configuration file
       # - ./localgo.env:/app/localgo.env
 
-    # Health check using HTTPS endpoint
+    # Health check using the LocalGo CLI (honours LOCALSEND_FORCE_HTTP)
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://localhost:53317/ || exit 1"]
+      test: ["CMD", "localgo", "health"]
       interval: 30s
       timeout: 5s
       retries: 3

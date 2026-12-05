@@ -64,7 +64,7 @@ ENV LOCALSEND_DOWNLOAD_DIR="/app/downloads" \
     LOCALSEND_AUTO_ACCEPT="true"
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD wget -qO- http://localhost:53317/api/v2/localhost/info || exit 1
+    CMD ["/usr/local/bin/localgo", "health"]
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["localgo", "serve"]

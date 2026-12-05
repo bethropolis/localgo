@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -53,9 +54,9 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 		logger = logging.NewQuiet()
 	}
 
-	url := fmt.Sprintf("%s://%s/api/localsend/v2/upload?sessionId=%s&fileId=%s&token=%s", scheme, net.JoinHostPort(device.IP, strconv.Itoa(device.Port)), sessionID, fileID, token)
+	endpoint := fmt.Sprintf("%s://%s/api/localsend/v2/upload?sessionId=%s&fileId=%s&token=%s", scheme, net.JoinHostPort(device.IP, strconv.Itoa(device.Port)), sessionID, fileID, token)
 	if pin != "" {
-		url += "&pin=" + pin
+		endpoint += "&pin=" + url.QueryEscape(pin)
 	}
 
 	var body io.ReadCloser = io.NopCloser(r)
@@ -70,7 +71,7 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 	body = NewIdleTimeoutReader(body, 15*time.Second, cancel)
 	defer body.Close()
 
-	req, err := http.NewRequestWithContext(uploadCtx, http.MethodPost, url, body)
+	req, err := http.NewRequestWithContext(uploadCtx, http.MethodPost, endpoint, body)
 	if err != nil {
 		cancel()
 		return fmt.Errorf("failed to create upload request: %w", err)
@@ -80,10 +81,7 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return fmt.Errorf("upload stalled: no data transmitted for 15s")
-		}
-		return fmt.Errorf("failed to send upload request: %w", err)
+		return describeUploadError(ctx, err)
 	}
 	defer resp.Body.Close()
 
@@ -95,6 +93,23 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 	}
 
 	return nil
+}
+
+// describeUploadError distinguishes a user cancellation (parent context
+// cancelled or expired) from the idle-timeout stall, which only cancels the
+// per-request child context.
+func describeUploadError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		if ctx.Err() != nil {
+			return fmt.Errorf("upload cancelled: %w", ctx.Err())
+		}
+		return fmt.Errorf("upload stalled: no data transmitted for 15s")
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("upload cancelled: %w", err)
+	default:
+		return fmt.Errorf("failed to send upload request: %w", err)
+	}
 }
 
 // IdleTimeoutReader wraps an io.ReadCloser and cancels the context if no data

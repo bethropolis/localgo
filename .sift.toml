@@ -1,0 +1,90 @@
+# Sift configuration for LocalGo.
+#
+#   sift dump .                      # default profile -> codebase.xml
+#   sift dump . --target architecture # signatures-only overview
+#   sift dump . --target guidance     # root README.md + AGENTS.md only
+#
+# Top-level keys must stay before the first table header.
+
+default_profile = "full"
+
+[sift]
+style = "xml"
+output = "codebase.xml"
+budget = 300000
+compress_mode = "full"
+fallback_mode = "signatures"
+fallback_threshold = 0.9
+smart_filter = false
+# Hidden files stay in scope so .github/workflows, .golangci.yml,
+# .goreleaser.yaml and .dockerignore are included. Local noise is ignored below.
+ignore_hidden = false
+ignore_git = true
+secret_scan = true
+ignore = [
+  # Documentation policy: only the repository-root README.md and AGENTS.md.
+  "**/*.md",
+  "!/README.md",
+  "!/AGENTS.md",
+]
+
+[profiles.full]
+style = "xml"
+output = "codebase.xml"
+budget = 300000
+compress_mode = "full"
+prompt = """This is LocalGo, a Go implementation of the LocalSend v2.2 LAN file-sharing protocol
+(module github.com/bethropolis/localgo), targeting Linux, macOS, Windows and Android/Termux.
+
+Use the tree as an orientation map, not as proof of behavior. Trace features end to end:
+
+- CLI entry: cmd/localgo/main.go -> cmd/localgo/cmd/root.go (Cobra commands). root.go's
+  PersistentPreRunE loads config, wires TLS client certs into discovery, and applies the
+  global --private flag before any subcommand runs.
+- Server side: pkg/server/server.go registers routes on net/http.ServeMux behind a
+  security/CORS middleware. Handlers live in pkg/server/handlers (discovery, receive,
+  download, pending, prompt, exec, history); shared transfer state is in pkg/server/services.
+- Client send path: pkg/send/send.go runs tiered discovery (peer cache -> static peers ->
+  multicast -> subnet scan), then prepare-upload (PIN 401 challenge and retry), concurrent
+  uploads, and /cancel cleanup on failure. pkg/send/verify.go pins TLS fingerprints.
+- Discovery: pkg/discovery (multicast UDP, HTTP register, register listener, peer cache, TLS).
+- Protocol DTOs: pkg/model. Config and DTO factories: pkg/config (hand-rolled Source over
+  yaml.v3, not viper). Storage/verification: pkg/storage. Private-mode metadata stripping:
+  pkg/metadata. IPC/SSE: pkg/ipc and pkg/events. CLI/UI: pkg/cli.
+
+Cross-cutting concerns to inspect when relevant: HTTPS by default with self-signed certs and
+TOFU fingerprint verification, --private anonymization, clipboard and exec hooks, IPv4/IPv6
+and multi-interface networking, goroutines/contexts/cancellation, and OS-specific files
+(_unix.go, _windows.go, _android.go, _darwin.go) guarded by build tags.
+
+Tests (_test.go, 29 files) are evidence for invariants and regressions; read them alongside
+the code they cover. Respect build tags and GOOS-gated files: a file existing does not mean it
+compiles on every platform. Distinguish verified behavior from inference, and say what the
+included context does not show instead of inventing it."""
+
+# Signatures-only architecture overview: keeps declarations and imports, drops bodies.
+[[targets]]
+name = "architecture"
+profile = "full"
+output = "architecture-context.xml"
+compress_mode = "signatures"
+budget = 60000
+prompt = """This is LocalGo, a Go implementation of the LocalSend v2.2 protocol. The dump is in
+signatures mode: declarations, imports and comments are preserved but function bodies are
+dropped. Use it to map packages, types, interfaces and entry points (cmd/localgo/cmd,
+pkg/server, pkg/send, pkg/discovery, pkg/config, pkg/model, pkg/storage, pkg/ipc, pkg/cli).
+Do not infer implementation details or control flow that signatures cannot show; say when a
+conclusion would require the full source."""
+
+# Guidance-only target: root README.md and AGENTS.md, enforced by the [sift].ignore allowlist.
+[[targets]]
+name = "guidance"
+profile = "full"
+output = "guidance-context.xml"
+extensions = ["md"]
+compress_mode = "full"
+budget = 12000
+prompt = """Summarize only the included repository-root README.md and AGENTS.md. Extract project
+purpose, documented architecture, build/test/release commands, conventions, and known release
+state. Preserve the documents' terminology, separate explicit statements from inference, and
+identify what they do not explain. Nested Markdown under docs/ was intentionally excluded."""

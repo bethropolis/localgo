@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/logging"
+	"github.com/bethropolis/localgo/pkg/model"
 )
 
 // MaxCachedPeers is the maximum number of peers to keep in cache.
@@ -62,6 +62,8 @@ func (pc *PeerCache) Save(device *model.Device) {
 
 	if _, exists := pc.peers[device.Fingerprint]; !exists {
 		pc.order = append(pc.order, device.Fingerprint)
+	} else {
+		pc.touchLRU(device.Fingerprint)
 	}
 	pc.peers[device.Fingerprint] = device
 
@@ -115,11 +117,16 @@ func (pc *PeerCache) GetPeers() []*model.Device {
 	return list
 }
 
-// GetByFingerprint returns a cached peer by fingerprint.
+// GetByFingerprint returns a cached peer by fingerprint and marks it as most
+// recently used.
 func (pc *PeerCache) GetByFingerprint(fp string) *model.Device {
-	pc.mu.RLock()
-	defer pc.mu.RUnlock()
-	return pc.peers[fp]
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	d := pc.peers[fp]
+	if d != nil {
+		pc.touchLRU(fp)
+	}
+	return d
 }
 
 // load reads peers.json into the in-memory map. Must be called with mu held.
@@ -166,11 +173,6 @@ func (pc *PeerCache) load() {
 			_ = pc.persist()
 		}()
 	}
-}
-
-// cachedPeer represents a peer with its LRU ordering for serialization.
-type cachedPeer struct {
-	Device *model.Device `json:"device"`
 }
 
 // persist writes the in-memory cache to disk atomically via a temp file + rename.
@@ -269,12 +271,12 @@ func ProbeCached(ctx context.Context, cache *PeerCache, onFound func(*model.Devi
 
 			if resp.StatusCode == http.StatusOK {
 				now := time.Now()
-			d.SetLastSeen(now)
-			cache.Save(d) // persist updated LastSeen to disk
-			if logger != nil {
-				logger.Debugf("Cached peer %s (%s:%d) responded", d.Alias, d.IP, d.Port)
-			}
-			onFound(d)
+				d.SetLastSeen(now)
+				cache.Save(d) // persist updated LastSeen to disk
+				if logger != nil {
+					logger.Debugf("Cached peer %s (%s:%d) responded", d.Alias, d.IP, d.Port)
+				}
+				onFound(d)
 			}
 		}(device)
 	}

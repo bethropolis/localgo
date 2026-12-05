@@ -153,3 +153,24 @@ func TestPeerCache_ConcurrentSave(t *testing.T) {
 	peers := pc.GetPeers()
 	assert.Len(t, peers, 2)
 }
+
+func TestPeerCache_SaveAndGetTouchLRU(t *testing.T) {
+	pc := &PeerCache{
+		filePath: filepath.Join(t.TempDir(), "peers.json"),
+		peers:    make(map[string]*model.Device),
+		logger:   logging.NewQuiet(),
+	}
+
+	a := &model.Device{Fingerprint: "a", Alias: "A", LastSeen: time.Now()}
+	b := &model.Device{Fingerprint: "b", Alias: "B", LastSeen: time.Now()}
+	pc.Save(a)
+	pc.Save(b)
+
+	// Re-saving an existing peer must move it to the most-recent end.
+	pc.Save(a)
+	assert.Equal(t, []string{"b", "a"}, pc.order)
+
+	// Accessing by fingerprint also counts as use.
+	pc.GetByFingerprint("b")
+	assert.Equal(t, []string{"a", "b"}, pc.order)
+}

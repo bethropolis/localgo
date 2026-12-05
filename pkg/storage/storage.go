@@ -72,12 +72,14 @@ func SaveStreamToFileWithMetadata(stream io.Reader, filePath string, fileSize in
 		return err
 	}
 
-	// Write to a temporary file first, then atomically rename on success
-	tempPath := filePath + ".tmp"
-	outFile, err := os.Create(tempPath)
+	// Write to a temporary file first, then atomically rename on success.
+	// The temp name is unique per upload so concurrent transfers to the same
+	// destination cannot truncate each other's in-flight data.
+	outFile, err := os.CreateTemp(dir, ".localgo-*.tmp")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
+	tempPath := outFile.Name()
 
 	cleanup := true
 	defer func() {
@@ -217,4 +219,46 @@ func ResolveDuplicateFilename(dir, baseName string) string {
 	}
 	newName := fmt.Sprintf("%s_%s%s", nameWithoutExt, hex.EncodeToString(randomBytes), ext)
 	return filepath.Join(dir, newName)
+}
+
+// ReserveDuplicateFilename atomically claims an unused filename in dir by
+// creating an empty placeholder with O_EXCL. Callers stage the content in a
+// temp file and rename it over the placeholder, so two concurrent uploads can
+// never resolve to the same destination. On failure the caller should remove
+// the returned placeholder.
+func ReserveDuplicateFilename(dir, baseName string) (string, error) {
+	if err := EnsureDirExists(dir); err != nil {
+		return "", err
+	}
+
+	ext := filepath.Ext(baseName)
+	nameWithoutExt := strings.TrimSuffix(baseName, ext)
+
+	for i := 0; i <= 999; i++ {
+		name := baseName
+		if i > 0 {
+			name = fmt.Sprintf("%s (%d)%s", nameWithoutExt, i, ext)
+		}
+		candidate := filepath.Join(dir, name)
+		f, err := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err == nil {
+			f.Close()
+			return candidate, nil
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+	}
+
+	randomBytes := make([]byte, 3)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return "", fmt.Errorf("no free filename for %s", baseName)
+	}
+	candidate := filepath.Join(dir, fmt.Sprintf("%s_%s%s", nameWithoutExt, hex.EncodeToString(randomBytes), ext))
+	f, err := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return "", err
+	}
+	f.Close()
+	return candidate, nil
 }

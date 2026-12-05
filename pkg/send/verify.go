@@ -2,11 +2,13 @@ package send
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/discovery"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/charmbracelet/huh"
+	"golang.org/x/term"
 )
 
 func VerifyDeviceFingerprint(peerCache *discovery.PeerCache, targetDevice *model.Device) error {
@@ -18,6 +20,13 @@ func VerifyDeviceFingerprint(peerCache *discovery.PeerCache, targetDevice *model
 	for _, cached := range cachedPeers {
 		if cached.Alias == targetDevice.Alias && cached.Fingerprint != targetDevice.Fingerprint {
 			cli.PrintWarning("The security fingerprint for '%s' has changed!", targetDevice.Alias)
+
+			// Never block on an invisible prompt: JSON output must stay
+			// machine-readable and a non-TTY (daemon, pipe, Termux without a
+			// terminal) cannot answer. Fail closed instead.
+			if cli.JSONMode() || !term.IsTerminal(int(os.Stdin.Fd())) {
+				return fmt.Errorf("security verification failed: fingerprint for %q changed and no interactive terminal is available to confirm", targetDevice.Alias)
+			}
 
 			var trust bool
 			form := huh.NewForm(

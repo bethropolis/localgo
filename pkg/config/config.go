@@ -82,33 +82,6 @@ func getSecurityDir(src *Source) string {
 	return filepath.Join(configDir, "localgo", ".security")
 }
 
-// testDirWritable tests if a directory is writable (creates it if needed)
-// Returns true if the directory exists or can be created and is writable
-func testDirWritable(dir string) bool {
-	// Check if directory exists
-	if info, err := os.Stat(dir); err == nil {
-		// Directory exists, check if it's actually a directory
-		if !info.IsDir() {
-			return false
-		}
-		// Test write permission by attempting to create a temp file
-		testFile := filepath.Join(dir, ".write_test")
-		f, err := os.Create(testFile)
-		if err != nil {
-			return false
-		}
-		f.Close()
-		os.Remove(testFile)
-		return true
-	}
-
-	// Directory doesn't exist, try to create it
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return false
-	}
-	return true
-}
-
 func LoadConfig(src *Source, logger *logging.Logger) (*Config, error) {
 	if src == nil {
 		src = NewSourceFromMap(map[string]any{})
@@ -292,11 +265,10 @@ func newRandFromSeed(seed [32]byte) *mathrand.Rand {
 // ToRegisterDto converts Config to model.RegisterDto for discovery requests
 func (c *Config) ToRegisterDto() model.RegisterDto {
 	protocol := model.ProtocolTypeHTTP
-	fingerprint := c.RandomFingerprint
 	if c.HttpsEnabled {
 		protocol = model.ProtocolTypeHTTPS
-		fingerprint = c.SecurityContext.CertificateHash
 	}
+	fingerprint := c.GetFingerprint()
 	alias := c.Alias
 	deviceModel := c.DeviceModel
 	deviceType := c.DeviceType
@@ -319,10 +291,7 @@ func (c *Config) ToRegisterDto() model.RegisterDto {
 
 // ToInfoDto converts Config to model.InfoDto for discovery requests
 func (c *Config) ToInfoDto() model.InfoDto {
-	fingerprint := c.RandomFingerprint
-	if c.HttpsEnabled {
-		fingerprint = c.SecurityContext.CertificateHash
-	}
+	fingerprint := c.GetFingerprint()
 	alias := c.Alias
 	deviceModel := c.DeviceModel
 	deviceType := c.DeviceType

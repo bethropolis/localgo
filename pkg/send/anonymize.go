@@ -1,6 +1,22 @@
 package send
 
-import "strings"
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// uniqueAnonymizedName disambiguates anonymized filenames within one transfer
+// so two files of the same MIME type do not resolve to the same receiver path.
+func uniqueAnonymizedName(base string, used map[string]int) string {
+	n := used[base]
+	used[base] = n + 1
+	if n == 0 {
+		return base
+	}
+	ext := filepath.Ext(base)
+	return fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, ext), n, ext)
+}
 
 // anonymizeFileName maps a MIME type to a generic filename for private mode.
 func anonymizeFileName(contentType string) string {

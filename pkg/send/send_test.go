@@ -1,9 +1,11 @@
 package send
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -148,5 +150,59 @@ func TestWithRemoteNameOption(t *testing.T) {
 	}
 	if sc.remoteNames["/tmp/a.zip"] != "b.zip" {
 		t.Errorf("expected b.zip, got %q", sc.remoteNames["/tmp/a.zip"])
+	}
+}
+
+func TestUniqueAnonymizedName(t *testing.T) {
+	used := make(map[string]int)
+	got := []string{
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("image.jpg", used),
+		uniqueAnonymizedName("document.pdf", used),
+	}
+	want := []string{"image.jpg", "image-1.jpg", "image-2.jpg", "document.pdf"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("name %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestDescribeUploadError(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := describeUploadError(cancelled, context.Canceled).Error(); !strings.Contains(got, "cancelled") {
+		t.Errorf("cancelled context reported as %q", got)
+	}
+	if got := describeUploadError(context.Background(), context.Canceled).Error(); !strings.Contains(got, "stalled") {
+		t.Errorf("idle timeout reported as %q", got)
+	}
+}
+
+func TestUploadStream_EscapesPIN(t *testing.T) {
+	var gotPIN string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPIN = r.URL.Query().Get("pin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	host, portStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(portStr)
+	device := &model.Device{IP: host, Port: port}
+
+	const pin = "a&b= c"
+	err = uploadStream(context.Background(), srv.Client(), device,
+		&memReadSeekCloser{bytes.NewReader([]byte("x"))}, 1,
+		"file", "session", "token", "http", pin, nil, testLoggerSend)
+	if err != nil {
+		t.Fatalf("uploadStream: %v", err)
+	}
+	if gotPIN != pin {
+		t.Errorf("pin = %q, want %q", gotPIN, pin)
 	}
 }

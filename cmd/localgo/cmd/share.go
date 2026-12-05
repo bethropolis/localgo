@@ -7,35 +7,34 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/discovery"
 	"github.com/bethropolis/localgo/pkg/help"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
 	"github.com/bethropolis/localgo/pkg/server"
 	"github.com/google/uuid"
 	"github.com/mdp/qrterminal/v3"
 	"github.com/spf13/cobra"
-	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 var (
-	sharefiles       []string
-	shareport        int
-	shareuseHTTP     bool
-	shareuseHTTPS    bool
-	sharepin         string
-	sharealias       string
-	shareautoAccept  bool
-	sharenoClipboard bool
-	sharehistory     string
-	shareexecHook    string
-	sharequiet       bool
-	sharezip         bool
+	sharefiles          []string
+	shareport           int
+	shareuseHTTP        bool
+	shareuseHTTPS       bool
+	sharepin            string
+	sharealias          string
+	shareautoAccept     bool
+	sharenoClipboard    bool
+	sharehistory        string
+	shareexecHook       string
+	sharequiet          bool
+	sharezip            bool
 	shareconcurrency    int
 	sharemulticastiface string
 	shareOnce           bool
@@ -123,10 +122,11 @@ var shareCmd = &cobra.Command{
 			}
 		}
 
-	// Verify and prepare files
+		// Verify and prepare files
 		filesMap := make(map[string]model.FileDto)
 		pathsMap := make(map[string]string)
 		var tempFiles []string
+		zipDisplayNames := make(map[string]string)
 
 		for _, file := range files {
 			fileInfo, err := os.Stat(file)
@@ -146,6 +146,7 @@ var shareCmd = &cobra.Command{
 					return fmt.Errorf("failed to zip directory %s: %w", file, err)
 				}
 				tempFiles = append(tempFiles, zipPath)
+				zipDisplayNames[zipPath] = zipArchiveName(file)
 				zipInfo, _ := os.Stat(zipPath)
 				fileInfo = zipInfo
 				file = zipPath
@@ -164,8 +165,8 @@ var shareCmd = &cobra.Command{
 			id := uuid.NewString()
 
 			displayName := filepath.Base(file)
-			if sharezip && strings.HasSuffix(file, ".zip") {
-				displayName = strings.TrimSuffix(filepath.Base(file), ".zip") + ".zip"
+			if name, ok := zipDisplayNames[file]; ok {
+				displayName = name
 			}
 
 			fileDto := model.FileDto{
@@ -309,5 +310,3 @@ func init() {
 		}
 	})
 }
-
-

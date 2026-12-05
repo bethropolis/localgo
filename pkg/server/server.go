@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -36,6 +37,10 @@ type Server struct {
 	historyLog      *history.Logger // closed in Shutdown()
 	shutdownCtx     context.Context
 	shutdownCancel  context.CancelFunc
+	// runCtx is cancelled to ask Start to shut down (e.g. share --once after
+	// the first download) without racing on httpServer.
+	runCtx    context.Context
+	runCancel context.CancelFunc
 	// transferHook, when set before Start, routes transfer accept/reject
 	// decisions to an external controller (pkg/ipc) instead of the
 	// interactive terminal prompt.
@@ -63,6 +68,14 @@ func (s *Server) PendingRegistry() *handlers.PendingRegistry {
 	return s.pendingRegistry
 }
 
+// RequestShutdown asks a running Start loop to shut down. Safe to call from
+// HTTP handlers (e.g. share --once after the first download).
+func (s *Server) RequestShutdown() {
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+}
+
 // NewServer creates a new Server instance.
 func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	httputil.SetLogger(logger)
@@ -71,6 +84,7 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	sendService := services.NewSendService()
 	registryService := services.NewRegistryService()
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	runCtx, runCancel := context.WithCancel(context.Background())
 	return &Server{
 		config:          cfg,
 		router:          router,
@@ -80,6 +94,8 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 		logger:          logger,
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
+		runCtx:          runCtx,
+		runCancel:       runCancel,
 	}
 }
 
@@ -94,19 +110,43 @@ func securityMiddleware(next http.Handler) http.Handler {
 
 		// Block cross-origin requests from external websites.
 		// Native LocalSend clients never send an Origin header.
-		if origin := r.Header.Get("Origin"); origin != "" {
-			host := r.Host
-			if !strings.HasPrefix(origin, "http://"+host) && !strings.HasPrefix(origin, "https://"+host) &&
-				!strings.HasPrefix(origin, "http://localhost") && !strings.HasPrefix(origin, "https://localhost") &&
-				!strings.HasPrefix(origin, "http://127.0.0.1") && !strings.HasPrefix(origin, "https://127.0.0.1") &&
-				!strings.HasPrefix(origin, "http://[::1]") && !strings.HasPrefix(origin, "https://[::1]") {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
+		if origin := r.Header.Get("Origin"); origin != "" && !isAllowedOrigin(origin, r.Host) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// withBodyLimit caps request bodies when a positive limit is configured.
+func withBodyLimit(h http.Handler, limit int64) http.Handler {
+	if limit <= 0 {
+		return h
+	}
+	return http.MaxBytesHandler(h, limit)
+}
+
+// isAllowedOrigin reports whether a browser Origin header may reach the
+// server. The Origin's host must exactly match the request host or be a
+// loopback host; prefix matching is deliberately avoided so origins like
+// "http://localhost.evil.com" are rejected.
+func isAllowedOrigin(origin, requestHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if strings.EqualFold(u.Host, requestHost) {
+		return true
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // configureRoutes sets up the API routes.
@@ -145,14 +185,7 @@ func (s *Server) configureRoutes() {
 
 	// Download Handlers
 	downloadHandler := handlers.NewDownloadHandler(s.config, s.sendService, s.logger)
-	downloadHandler.SetShutdownFn(func() {
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			if s.httpServer != nil {
-				s.httpServer.Close()
-			}
-		}()
-	})
+	downloadHandler.SetShutdownFn(s.RequestShutdown)
 	s.router.HandleFunc("POST /api/localsend/v2/prepare-download", downloadHandler.PrepareDownloadHandler)
 	s.router.HandleFunc("GET /api/localsend/v2/download", downloadHandler.DownloadHandler)
 
@@ -174,7 +207,7 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	addr := fmt.Sprintf("%s:%d", bindHost, s.config.Port)
 	s.httpServer = &http.Server{
 		Addr:              addr,
-		Handler:           securityMiddleware(s.router),
+		Handler:           withBodyLimit(securityMiddleware(s.router), s.config.MaxBodySize),
 		ReadTimeout:       0, // body timeout handled by MaxBytesReader / LimitReader
 		WriteTimeout:      300 * time.Second,
 		ReadHeaderTimeout: 30 * time.Second,
@@ -203,6 +236,9 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	}
 
 	serverErrChan := make(chan error, 1)
+	// Capture the server locally: Shutdown clears s.httpServer, and the Serve
+	// goroutine must not read the field concurrently.
+	httpServer := s.httpServer
 
 	if s.config.HttpsEnabled {
 		s.logger.Infof("Starting HTTPS server on %s with alias %s", addr, s.config.Alias)
@@ -231,14 +267,14 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 		tlsListener := tls.NewListener(ln, s.httpServer.TLSConfig)
 
 		go func() {
-			if err := s.httpServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed {
+			if err := httpServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed {
 				serverErrChan <- err
 			}
 		}()
 	} else {
 		s.logger.Infof("Starting HTTP server on %s with alias %s", addr, s.config.Alias)
 		go func() {
-			if err := s.httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
+			if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 				serverErrChan <- err
 			}
 		}()
@@ -249,14 +285,15 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 		readyChan <- struct{}{}
 	}
 
-	// Wait for context cancellation or server error
+	// Wait for context cancellation, an explicit shutdown request, or server error
 	select {
 	case err := <-serverErrChan:
 		return fmt.Errorf("server failed to start: %w", err)
 	case <-ctx.Done():
-		s.logger.Info("Server shutting down...")
-		return s.Shutdown(context.Background())
+	case <-s.runCtx.Done():
 	}
+	s.logger.Info("Server shutting down...")
+	return s.Shutdown(context.Background())
 }
 
 // Shutdown gracefully shuts down the server.

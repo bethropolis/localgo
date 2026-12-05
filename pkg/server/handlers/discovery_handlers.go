@@ -85,6 +85,10 @@ func (h *DiscoveryHandler) RegisterHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Cap the body so an unauthenticated peer cannot exhaust memory: the
+	// server has no read timeout and /register is reachable by anyone on the LAN.
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+
 	var requestDto model.RegisterDto
 	err := json.NewDecoder(r.Body).Decode(&requestDto)
 	if err != nil {

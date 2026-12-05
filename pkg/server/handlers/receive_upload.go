@@ -68,36 +68,20 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 	// --- File Saving ---
 	// Normalize incoming filenames: convert Windows backslashes to forward
 	// slashes so cross-OS directory transfers create correct subdirectories.
-	rawFileName := filepath.ToSlash(dto.FileName)
+	// filepath.ToSlash is a no-op for backslashes on Unix, so replace them
+	// explicitly.
+	rawFileName := strings.ReplaceAll(dto.FileName, "\\", "/")
 
-	// Determine destination path based on conflict resolution mode
-	var destinationPath string
-	switch h.config.FileConflictResolve {
-	case "skip":
-		destinationPath = filepath.Join(h.config.DownloadDir, rawFileName)
-		if _, err := os.Stat(destinationPath); err == nil {
-			h.logger.Infof("Skipping file transfer for existing file %s (file_conflict_resolution=skip)", rawFileName)
-			h.receiveService.CompleteFile(reqSessionId, reqFileId)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-	case "overwrite":
-		destinationPath = filepath.Join(h.config.DownloadDir, rawFileName)
-	default:
-		destinationPath = storage.ResolveDuplicateFilename(h.config.DownloadDir, rawFileName)
-	}
-
-	// Path traversal prevention: ensure the resolved path is still within DownloadDir
-	cleanPath := filepath.Clean(destinationPath)
-	if !strings.HasPrefix(cleanPath, filepath.Clean(h.config.DownloadDir)+string(filepath.Separator)) &&
-		cleanPath != filepath.Clean(h.config.DownloadDir) {
-		h.logger.Errorf("Path traversal attempt detected: %s -> %s", rawFileName, cleanPath)
+	// Validate containment before creating anything on disk.
+	basePath := filepath.Clean(filepath.Join(h.config.DownloadDir, rawFileName))
+	downloadDir := filepath.Clean(h.config.DownloadDir)
+	if basePath == downloadDir ||
+		(!strings.HasPrefix(basePath, downloadDir+string(filepath.Separator))) {
+		h.logger.Errorf("Path traversal attempt detected: %s -> %s", rawFileName, basePath)
 		h.receiveService.FailFile(reqSessionId, reqFileId)
 		httputil.RespondError(w, http.StatusBadRequest, "Invalid filename")
 		return
 	}
-
-	h.logger.Infof("Starting save for file: %s (ID: %s) to %s", dto.FileName, reqFileId, destinationPath)
 
 	var trackProgress func(int64)
 	progress := h.receiveService.GetSessionProgress(reqSessionId)
@@ -180,7 +164,8 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 		}
 
 		// Fall-back: save the full stream as a file.
-		if err := h.saveTextAsFileTo(sender, reqSessionId, reqFileId, rawFileName, bodyReader, textBytes, modified, accessed, onProgress); err != nil {
+		savedPath, err := h.saveTextAsFileTo(sender, reqSessionId, reqFileId, rawFileName, bodyReader, textBytes, dto.Size, dto.SHA256, modified, accessed, onProgress)
+		if err != nil {
 			h.receiveService.FailFile(reqSessionId, reqFileId)
 			if strings.Contains(err.Error(), "invalid filename") {
 				httputil.RespondError(w, http.StatusBadRequest, "Invalid filename")
@@ -190,13 +175,69 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.receiveService.CompleteFile(reqSessionId, reqFileId)
+		h.publishComplete(rawFileName, sender.Alias, sender.IP, savedPath, dto.Size, dto.FileType)
+		if h.receiveService.GetSessionByID(reqSessionId) == nil {
+			h.openDownloadDir()
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 
+	// --- Reserve Destination ---
+	// Claim the filename atomically only when a file is actually written, so
+	// clipboard-only messages never leave a placeholder behind. Reserving
+	// prevents concurrent uploads from resolving to the same destination.
+	var destinationPath string
+	reserved := false
+	switch h.config.FileConflictResolve {
+	case "skip":
+		destinationPath = basePath
+		if err := storage.EnsureDirExists(filepath.Dir(destinationPath)); err != nil {
+			h.receiveService.FailFile(reqSessionId, reqFileId)
+			httputil.RespondError(w, http.StatusInternalServerError, "Failed to prepare destination")
+			return
+		}
+		f, err := os.OpenFile(destinationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if os.IsExist(err) {
+			h.logger.Infof("Skipping file transfer for existing file %s (file_conflict_resolution=skip)", rawFileName)
+			h.receiveService.CompleteFile(reqSessionId, reqFileId)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if err != nil {
+			h.receiveService.FailFile(reqSessionId, reqFileId)
+			httputil.RespondError(w, http.StatusInternalServerError, "Failed to reserve destination")
+			return
+		}
+		f.Close()
+		reserved = true
+	case "overwrite":
+		destinationPath = basePath
+		if err := storage.EnsureDirExists(filepath.Dir(destinationPath)); err != nil {
+			h.receiveService.FailFile(reqSessionId, reqFileId)
+			httputil.RespondError(w, http.StatusInternalServerError, "Failed to prepare destination")
+			return
+		}
+	default:
+		var err error
+		destinationPath, err = storage.ReserveDuplicateFilename(filepath.Dir(basePath), filepath.Base(basePath))
+		if err != nil {
+			h.logger.Errorf("Failed to reserve destination for %s: %v", rawFileName, err)
+			h.receiveService.FailFile(reqSessionId, reqFileId)
+			httputil.RespondError(w, http.StatusInternalServerError, "Failed to reserve destination")
+			return
+		}
+		reserved = true
+	}
+	h.logger.Infof("Starting save for file: %s (ID: %s) to %s", dto.FileName, reqFileId, destinationPath)
+
 	// --- Binary File Save ---
 	err = storage.SaveStreamToFileWithMetadata(bodyReader, destinationPath, dto.Size, modified, accessed, dto.SHA256, onProgress, h.logger)
 	if err != nil {
+		// Release the reserved placeholder so a retry can claim the name.
+		if reserved {
+			_ = os.Remove(destinationPath)
+		}
 		// A digest mismatch is not a server error: the payload arrived intact
 		// but does not match what the sender declared. LocalSend v2.2 §4.2
 		// requires 422 Unprocessable Entity for this case.
@@ -217,6 +258,9 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 	// --- Success ---
 	h.logger.Infof("Finished saving file: %s (ID: %s)", dto.FileName, reqFileId)
 	h.receiveService.CompleteFile(reqSessionId, reqFileId)
+	if h.receiveService.GetSessionByID(reqSessionId) == nil {
+		h.openDownloadDir()
+	}
 	h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, dto.Size, dto.FileType, history.StatusReceived)
 	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, dto.Size)
 	h.publishComplete(rawFileName, sender.Alias, sender.IP, destinationPath, dto.Size, dto.FileType)
@@ -273,8 +317,8 @@ func (h *ReceiveHandler) publishComplete(fileName, senderAlias, senderIP, path s
 }
 
 // saveTextAsFileTo saves text content as a file when clipboard is unavailable or text is too large.
-// Returns nil on success; caller writes HTTP status and calls CompleteFile.
-func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId, reqFileId, rawFileName string, bodyReader io.Reader, textBytes []byte, modified, accessed *string, onProgress func(int64)) error {
+// It returns the saved path on success; the caller writes the HTTP status and calls CompleteFile.
+func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId, reqFileId, rawFileName string, bodyReader io.Reader, textBytes []byte, declaredSize int64, expectedSha256 *string, modified, accessed *string, onProgress func(int64)) (string, error) {
 	var combinedReader io.Reader
 	if int64(len(textBytes)) > maxTextSize {
 		combinedReader = io.MultiReader(bytes.NewReader(textBytes), bodyReader)
@@ -282,30 +326,50 @@ func (h *ReceiveHandler) saveTextAsFileTo(sender model.DeviceInfo, reqSessionId,
 		combinedReader = bytes.NewReader(textBytes)
 	}
 	var destinationPath string
-	switch h.config.FileConflictResolve {
-	case "overwrite":
-		destinationPath = filepath.Join(h.config.DownloadDir, rawFileName)
-	default:
-		destinationPath = storage.ResolveDuplicateFilename(h.config.DownloadDir, rawFileName)
-	}
-	cleanPath := filepath.Clean(destinationPath)
-	if !strings.HasPrefix(cleanPath, filepath.Clean(h.config.DownloadDir)+string(filepath.Separator)) &&
-		cleanPath != filepath.Clean(h.config.DownloadDir) {
+	reserved := false
+	basePath := filepath.Clean(filepath.Join(h.config.DownloadDir, rawFileName))
+	downloadDir := filepath.Clean(h.config.DownloadDir)
+	if basePath == downloadDir || !strings.HasPrefix(basePath, downloadDir+string(filepath.Separator)) {
 		h.logger.Errorf("Path traversal attempt detected in text fallback: %s", rawFileName)
-		return fmt.Errorf("invalid filename")
+		return "", fmt.Errorf("invalid filename")
 	}
+
+	switch h.config.FileConflictResolve {
+	case "skip":
+		destinationPath = basePath
+		if _, err := os.Stat(destinationPath); err == nil {
+			h.logger.Infof("Skipping text file %s (file_conflict_resolution=skip)", rawFileName)
+			return "", nil
+		}
+	case "overwrite":
+		destinationPath = basePath
+		if err := storage.EnsureDirExists(filepath.Dir(destinationPath)); err != nil {
+			return "", err
+		}
+	default:
+		var err error
+		destinationPath, err = storage.ReserveDuplicateFilename(filepath.Dir(basePath), filepath.Base(basePath))
+		if err != nil {
+			return "", err
+		}
+		reserved = true
+	}
+
 	savErr := storage.SaveStreamToFileWithMetadata(
-		combinedReader, destinationPath, int64(len(textBytes)), modified, accessed, nil, onProgress, h.logger,
+		combinedReader, destinationPath, declaredSize, modified, accessed, expectedSha256, onProgress, h.logger,
 	)
 	if savErr != nil {
+		if reserved {
+			_ = os.Remove(destinationPath)
+		}
 		h.logger.Errorf("Error saving text file %s: %v", rawFileName, savErr)
-		h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, int64(len(textBytes)), "text/plain", history.StatusFailed)
-		return fmt.Errorf("failed to save file: %w", savErr)
+		h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, declaredSize, "text/plain", history.StatusFailed)
+		return "", fmt.Errorf("failed to save file: %w", savErr)
 	}
 	h.logger.Infof("Saved text as file: %s", destinationPath)
-	h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, int64(len(textBytes)), "text/plain", history.StatusReceived)
-	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, int64(len(textBytes)))
-	return nil
+	h.logTransfer(sender.Alias, sender.IP, rawFileName, destinationPath, declaredSize, "text/plain", history.StatusReceived)
+	h.runExecHook(destinationPath, rawFileName, sender.Alias, sender.IP, declaredSize)
+	return destinationPath, nil
 }
 
 // shutdownAwareReader aborts Read when the shutdown context is cancelled,

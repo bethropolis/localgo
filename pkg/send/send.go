@@ -99,7 +99,11 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 	// --- Tier 1: Cache Probe (400ms) ---
 	logger.Info("Probing cached peers...")
 	cacheCtx, cancelCache := context.WithTimeout(ctx, 400*time.Millisecond)
+	// ProbeCached calls the callback from one goroutine per peer.
+	var targetMu sync.Mutex
 	discovery.ProbeCached(cacheCtx, peerCache, func(device *model.Device) {
+		targetMu.Lock()
+		defer targetMu.Unlock()
 		if device.Alias == recipientAlias && targetDevice == nil {
 			targetDevice = device
 		}
@@ -171,7 +175,20 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 
 	multicastCtx, cancelMulticast := context.WithTimeout(ctx, 1200*time.Millisecond)
 
-	err := discoverySvc.Start(multicastCtx, cfg.ToMulticastDto(false))
+	// Official LocalSend clients answer an announcement with an HTTP
+	// /register request rather than UDP, so listen for it and advertise the
+	// listener's port. Without this, Tier 2 misses those devices and falls
+	// through to the slow subnet scan.
+	announceDto := cfg.ToMulticastDto(false)
+	if listener, listenErr := discovery.StartRegisterListenerForConfig(cfg, discoverySvc.AddDevice); listenErr != nil {
+		logger.Warnf("Cannot receive HTTP register replies: %v", listenErr)
+	} else {
+		defer listener.Close()
+		announceDto.Port = listener.Port
+		announceDto.Protocol = listener.Protocol
+	}
+
+	err := discoverySvc.Start(multicastCtx, announceDto)
 	if err != nil {
 		logger.Warnf("Multicast start failed: %v", err)
 	}
@@ -374,6 +391,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 	filesDtoMap := make(map[string]model.FileDto)
 	filePathMap := make(map[string]string)
 	memReaders := make(map[string]*memReadSeekCloser)
+	usedNames := make(map[string]int)
 
 	for filePath, remoteName := range fileMap {
 		fileInfo, err := os.Stat(filePath)
@@ -392,7 +410,8 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		contentType := http.DetectContentType(buffer[:n])
 
 		if cfg.Private {
-			remoteName = anonymizeFileName(contentType)
+			remoteName = uniqueAnonymizedName(anonymizeFileName(contentType), usedNames)
+			fileMap[filePath] = remoteName
 		}
 
 		modTime := fileInfo.ModTime().Format(time.RFC3339)
@@ -420,7 +439,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		contentType := "text/plain"
 
 		if cfg.Private {
-			remoteName = anonymizeFileName(contentType)
+			remoteName = uniqueAnonymizedName(anonymizeFileName(contentType), usedNames)
 		}
 
 		preview := string(mf.content)
@@ -445,10 +464,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		infoDeviceType = model.DeviceTypeHeadless
 	}
 
-	fingerprint := cfg.RandomFingerprint
-	if cfg.HttpsEnabled {
-		fingerprint = cfg.SecurityContext.CertificateHash
-	}
+	fingerprint := cfg.GetFingerprint()
 
 	prepareDto := model.PrepareUploadRequestDto{
 		Info: model.InfoDto{
@@ -469,7 +485,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		return fmt.Errorf("failed to marshal prepare dto: %w", err)
 	}
 
-	prepareResponse, err := doPrepare(ctx, client, device, scheme, cfg, jsonData, logger)
+	prepareResponse, usedPIN, err := doPrepare(ctx, client, device, scheme, cfg, jsonData, logger)
 	if err != nil {
 		if errors.Is(err, errClipboardAccepted) {
 			logger.Info("Clipboard message accepted by receiver, no upload needed")
@@ -478,6 +494,11 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		}
 		cli.EmitEvent(cli.IPCEvent{Type: cli.EventError, Error: err.Error()})
 		return err
+	}
+	// Keep the PIN actually accepted by the receiver (it may have been
+	// entered interactively after a 401) so /upload requests authenticate.
+	if usedPIN != "" {
+		cfg.PIN = usedPIN
 	}
 
 	// Release the receiver's session as soon as the transfer ends abnormally
@@ -644,37 +665,40 @@ func postPrepare(ctx context.Context, client *http.Client, device *model.Device,
 
 // doPrepare runs /prepare-upload, handling the receiver's PIN challenge: on
 // 401 it asks for a PIN once (interactive TTY only) and retries a single time.
-func doPrepare(ctx context.Context, client *http.Client, device *model.Device, scheme string, cfg *config.Config, jsonData []byte, logger *logging.Logger) (*model.PrepareUploadResponseDto, error) {
-	status, body, err := postPrepare(ctx, client, device, scheme, cfg.PIN, jsonData)
+// It returns the PIN that should be used for the subsequent uploads.
+func doPrepare(ctx context.Context, client *http.Client, device *model.Device, scheme string, cfg *config.Config, jsonData []byte, logger *logging.Logger) (*model.PrepareUploadResponseDto, string, error) {
+	pin := cfg.PIN
+	status, body, err := postPrepare(ctx, client, device, scheme, pin, jsonData)
 	if err != nil {
-		return nil, err
+		return nil, pin, err
 	}
 
 	if status == http.StatusUnauthorized {
-		pin, ok := promptForPIN(fmt.Sprintf("%s requires a PIN", device.Alias))
+		entered, ok := promptForPIN(fmt.Sprintf("%s requires a PIN", device.Alias))
 		if !ok {
-			return nil, fmt.Errorf("prepare request failed with status: %s (PIN required)", http.StatusText(status))
+			return nil, pin, fmt.Errorf("prepare request failed with status: %s (PIN required)", http.StatusText(status))
 		}
+		pin = entered
 		logger.Infof("Retrying prepare-upload with receiver-provided PIN")
 		if status, body, err = postPrepare(ctx, client, device, scheme, pin, jsonData); err != nil {
-			return nil, err
+			return nil, pin, err
 		}
 	}
 
 	switch status {
 	case http.StatusNoContent:
-		return nil, errClipboardAccepted
+		return nil, pin, errClipboardAccepted
 	case http.StatusOK:
 		// fall through to decode
 	default:
-		return nil, fmt.Errorf("prepare request failed with status: %d %s", status, http.StatusText(status))
+		return nil, pin, fmt.Errorf("prepare request failed with status: %d %s", status, http.StatusText(status))
 	}
 
 	var prepareResponse model.PrepareUploadResponseDto
 	if err := json.Unmarshal(body, &prepareResponse); err != nil {
-		return nil, fmt.Errorf("failed to decode prepare response: %w", err)
+		return nil, pin, fmt.Errorf("failed to decode prepare response: %w", err)
 	}
-	return &prepareResponse, nil
+	return &prepareResponse, pin, nil
 }
 
 // releaseReceiverSession posts /cancel on a detached 1.5s context so an
@@ -699,5 +723,3 @@ func releaseReceiverSession(client *http.Client, device *model.Device, scheme, s
 	logger.Infof("Cancelled session %s on receiver (%s)", sessionID, resp.Status)
 	cli.EmitEvent(cli.IPCEvent{Type: cli.EventTransferCancelled, Data: map[string]string{"sessionId": sessionID}})
 }
-
-
