@@ -38,7 +38,7 @@ type Logger struct {
 //   - jsonFmt: output newline-delimited JSON instead of human-readable text
 //   - noColor: disable ANSI color escape sequences in log output
 func Init(verbose, jsonFmt, noColor bool) *Logger {
-	level := slog.LevelInfo
+	level := levelFromEnv()
 	if verbose {
 		level = slog.LevelDebug
 	}
@@ -92,6 +92,20 @@ func setGlobal(l *slog.Logger) *Logger {
 	globalLogger = &Logger{l: l}
 	globalSugar = globalLogger
 	return globalSugar
+}
+
+// levelFromEnv maps LOCALSEND_LOG_LEVEL to a slog level (default info).
+func levelFromEnv() slog.Level {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOCALSEND_LOG_LEVEL"))) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 // NewQuiet returns a no-op logger that discards all output.

@@ -159,6 +159,17 @@ var sendCmd = &cobra.Command{
 			Cfg.PIN = sendpin
 		}
 
+		// Count what is actually sent: files (including zipped dirs) plus any
+		// in-memory clipboard/stdin payload. sendOpts also carries
+		// WithRemoteName entries, so it must not be counted.
+		totalFiles := len(files)
+		if sendclipboard {
+			totalFiles++
+		}
+		if sendstdin {
+			totalFiles++
+		}
+
 		// Direct send via --ip: skip discovery entirely
 		if sendip != "" {
 			host, portStr, err := net.SplitHostPort(sendip)
@@ -221,7 +232,6 @@ var sendCmd = &cobra.Command{
 				return err
 			}
 
-			totalFiles := len(files) + len(sendOpts)
 			cli.PrintHeader(fmt.Sprintf("Sending %d file(s)", totalFiles))
 			for _, file := range files {
 				fileInfo, err := os.Stat(file)
@@ -339,7 +349,7 @@ var sendCmd = &cobra.Command{
 			Cfg.Concurrency = sendconcurrency
 		}
 
-		cli.PrintHeader(fmt.Sprintf("Sending %d files", len(files)))
+		cli.PrintHeader(fmt.Sprintf("Sending %d files", totalFiles))
 		for _, file := range files {
 			fileInfo, err := os.Stat(file)
 			if err == nil {

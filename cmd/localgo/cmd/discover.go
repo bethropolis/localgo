@@ -10,11 +10,11 @@ import (
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/discovery"
 	"github.com/bethropolis/localgo/pkg/help"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
 	"github.com/charmbracelet/huh/spinner"
 	"github.com/spf13/cobra"
-	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 var (
@@ -48,6 +48,7 @@ var discoverCmd = &cobra.Command{
 
 		discoverySvc := discovery.NewService(discoverySvcConfig, multicast, logging.Global())
 		discoverySvc.SetPeerCache(peerCache)
+		defer discoverySvc.Stop()
 
 		discoverySvc.AddDeviceHandler(func(device *model.Device) {
 			if !discoverquiet {
@@ -95,7 +96,7 @@ var discoverCmd = &cobra.Command{
 			_ = spinner.New().
 				Title(fmt.Sprintf("Searching for devices on multicast group %s...", Cfg.MulticastGroup)).
 				Action(func() {
-			foundDevices, discErr = discoverySvc.Discover(discoverCtx, announceDto)
+					foundDevices, discErr = discoverySvc.Discover(discoverCtx, announceDto)
 				}).
 				Run()
 		} else {

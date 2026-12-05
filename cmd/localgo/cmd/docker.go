@@ -88,20 +88,3 @@ func init() {
 	rootCmd.AddCommand(healthCmd)
 	rootCmd.AddCommand(dockerStartCmd)
 }
-
-func resolveBinaryPath() string {
-	exe, err := os.Executable()
-	if err == nil {
-		return exe
-	}
-	if path, err := os.Readlink("/proc/self/exe"); err == nil {
-		return path
-	}
-	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
-		full := filepath.Join(p, "localgo")
-		if info, err := os.Stat(full); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
-			return full
-		}
-	}
-	return "localgo"
-}

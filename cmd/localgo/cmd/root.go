@@ -46,8 +46,10 @@ var rootCmd = &cobra.Command{
 		// docker-start runs as root before dropping privileges: it creates and
 		// owns the mounted config directory itself. Loading config here would
 		// generate root-owned files (e.g. context.json) that the unprivileged
-		// serve process cannot read afterwards.
-		if cmd.Name() == "docker-start" {
+		// serve process cannot read afterwards. completion/version are pure
+		// output and should not touch config or the security directory.
+		switch cmd.Name() {
+		case "docker-start", "completion", "version":
 			return nil
 		}
 

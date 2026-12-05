@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"fmt"
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -16,10 +16,21 @@ var healthCmd = &cobra.Command{
 	Long:  `Exits 0 if the server is responding on the configured port, exits 1 otherwise. Useful for container HEALTHCHECK directives.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		port := getServePort()
-		url := fmt.Sprintf("https://127.0.0.1:%d/api/localsend/v2/info", port)
+		scheme := "https"
+		if Cfg != nil {
+			port = Cfg.Port
+			if !Cfg.HttpsEnabled {
+				scheme = "http"
+			}
+		} else if os.Getenv("LOCALSEND_FORCE_HTTP") == "true" {
+			scheme = "http"
+		}
+		url := fmt.Sprintf("%s://127.0.0.1:%d/api/localsend/v2/info", scheme, port)
 
-		tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
-		client := &http.Client{Timeout: 3 * time.Second, Transport: tr}
+		client := &http.Client{Timeout: 3 * time.Second}
+		if scheme == "https" {
+			client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		}
 		resp, err := client.Get(url)
 		if err != nil {
 			return fmt.Errorf("health check failed: %w", err)

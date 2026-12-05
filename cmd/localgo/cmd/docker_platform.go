@@ -24,7 +24,3 @@ func getEnvInt(key string, def int) int {
 func execBinary(bin string, args []string, env []string) error {
 	return fmt.Errorf("exec not supported on this platform")
 }
-
-func chownPath(path string, uid, gid int) error {
-	return os.Chown(path, uid, gid)
-}

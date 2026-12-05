@@ -175,11 +175,6 @@ func (pc *PeerCache) load() {
 	}
 }
 
-// cachedPeer represents a peer with its LRU ordering for serialization.
-type cachedPeer struct {
-	Device *model.Device `json:"device"`
-}
-
 // persist writes the in-memory cache to disk atomically via a temp file + rename.
 // Must be called with mu held.
 func (pc *PeerCache) persist() error {

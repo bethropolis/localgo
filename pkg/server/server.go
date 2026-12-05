@@ -119,6 +119,14 @@ func securityMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// withBodyLimit caps request bodies when a positive limit is configured.
+func withBodyLimit(h http.Handler, limit int64) http.Handler {
+	if limit <= 0 {
+		return h
+	}
+	return http.MaxBytesHandler(h, limit)
+}
+
 // isAllowedOrigin reports whether a browser Origin header may reach the
 // server. The Origin's host must exactly match the request host or be a
 // loopback host; prefix matching is deliberately avoided so origins like
@@ -199,7 +207,7 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	addr := fmt.Sprintf("%s:%d", bindHost, s.config.Port)
 	s.httpServer = &http.Server{
 		Addr:              addr,
-		Handler:           securityMiddleware(s.router),
+		Handler:           withBodyLimit(securityMiddleware(s.router), s.config.MaxBodySize),
 		ReadTimeout:       0, // body timeout handled by MaxBytesReader / LimitReader
 		WriteTimeout:      300 * time.Second,
 		ReadHeaderTimeout: 30 * time.Second,
