@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,9 +10,9 @@ import (
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/config"
 	"github.com/bethropolis/localgo/pkg/httputil"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/server/services"
-	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 // DownloadHandler handles file downloading requests.
@@ -22,6 +21,7 @@ type DownloadHandler struct {
 	sendService *services.SendService
 	logger      *logging.Logger
 	shutdownFn  func() // optional; set by Server for --once support
+	pinLimiter  *PINLimiter
 }
 
 // SetShutdownFn registers a shutdown callback (used for --once mode).
@@ -29,13 +29,13 @@ func (h *DownloadHandler) SetShutdownFn(fn func()) {
 	h.shutdownFn = fn
 }
 
-
 // NewDownloadHandler creates a new DownloadHandler.
 func NewDownloadHandler(cfg *config.Config, sendService *services.SendService, logger *logging.Logger) *DownloadHandler {
 	return &DownloadHandler{
 		config:      cfg,
 		sendService: sendService,
 		logger:      logger,
+		pinLimiter:  NewPINLimiter(),
 	}
 }
 
@@ -44,12 +44,8 @@ func (h *DownloadHandler) PrepareDownloadHandler(w http.ResponseWriter, r *http.
 	h.logger.Info("Received /prepare-download request")
 
 	// --- PIN Check ---
-	if h.config.PIN != "" {
-		pin := r.URL.Query().Get("pin")
-		if subtle.ConstantTimeCompare([]byte(pin), []byte(h.config.PIN)) != 1 {
-			httputil.RespondError(w, http.StatusUnauthorized, "Invalid PIN")
-			return
-		}
+	if !checkPIN(w, r, h.pinLimiter, h.config.PIN) {
+		return
 	}
 
 	var session *services.ActiveSendSession
@@ -80,12 +76,8 @@ func (h *DownloadHandler) DownloadHandler(w http.ResponseWriter, r *http.Request
 	h.logger.Info("Received /download request")
 
 	// --- PIN Check ---
-	if h.config.PIN != "" {
-		pin := r.URL.Query().Get("pin")
-		if subtle.ConstantTimeCompare([]byte(pin), []byte(h.config.PIN)) != 1 {
-			httputil.RespondError(w, http.StatusUnauthorized, "Invalid PIN")
-			return
-		}
+	if !checkPIN(w, r, h.pinLimiter, h.config.PIN) {
+		return
 	}
 
 	query := r.URL.Query()

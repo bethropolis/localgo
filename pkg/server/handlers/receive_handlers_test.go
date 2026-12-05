@@ -730,3 +730,74 @@ func TestUploadHandlerV2_ChecksumMismatch_Returns422(t *testing.T) {
 		}
 	}
 }
+
+func prepareRequest(t *testing.T, sizes map[string]int64) *http.Request {
+	t.Helper()
+	files := make(map[string]model.FileDto, len(sizes))
+	for id, size := range sizes {
+		files[id] = model.FileDto{ID: id, FileName: id + ".bin", Size: size}
+	}
+	body, _ := json.Marshal(model.PrepareUploadRequestDto{
+		Info:  model.InfoDto{Alias: "Send"},
+		Files: files,
+	})
+	req, _ := http.NewRequest(http.MethodPost, "/v2/prepare-upload", bytes.NewReader(body))
+	req.RemoteAddr = "192.168.1.100:12345"
+	return req
+}
+
+func TestPrepareUpload_MaxFileSize_Returns413(t *testing.T) {
+	handler, _, _ := setupReceiveHandler(t, &config.Config{
+		DownloadDir: t.TempDir(),
+		AutoAccept:  true,
+		MaxFileSize: 100,
+	})
+	rr := httptest.NewRecorder()
+	handler.PrepareUploadHandlerV2(rr, prepareRequest(t, map[string]int64{"big": 101}))
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", rr.Code)
+	}
+}
+
+func TestPrepareUpload_MaxTotalSize_Returns413(t *testing.T) {
+	handler, _, _ := setupReceiveHandler(t, &config.Config{
+		DownloadDir:  t.TempDir(),
+		AutoAccept:   true,
+		MaxTotalSize: 100,
+	})
+	rr := httptest.NewRecorder()
+	handler.PrepareUploadHandlerV2(rr, prepareRequest(t, map[string]int64{"a": 60, "b": 60}))
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", rr.Code)
+	}
+}
+
+func TestPrepareUpload_PINRateLimited(t *testing.T) {
+	handler, _, _ := setupReceiveHandler(t, &config.Config{
+		DownloadDir: t.TempDir(),
+		AutoAccept:  true,
+		PIN:         "1234",
+	})
+
+	send := func(pin string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := prepareRequest(t, map[string]int64{"f": 1})
+		req.URL.RawQuery = "pin=" + pin
+		req.RemoteAddr = "192.168.1.50:9999"
+		handler.PrepareUploadHandlerV2(rr, req)
+		return rr
+	}
+
+	for i := 0; i < 5; i++ {
+		if code := send("wrong").Code; code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, code)
+		}
+	}
+	rr := send("wrong")
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rr.Code)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("expected a Retry-After header")
+	}
+}

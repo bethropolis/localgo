@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bethropolis/localgo/pkg/cli"
+	"github.com/bethropolis/localgo/pkg/httputil"
 	"github.com/bethropolis/localgo/pkg/model"
 )
 
@@ -337,7 +339,9 @@ const webShareHTML = `<!DOCTYPE html>
                     </div>
                     <h2>PIN protected</h2>
                     <p>Enter the PIN from the sender to view and download shared files.</p>
-                    {{if .PinError}}
+                    {{if .TooManyAttempts}}
+                    <div class="pin-error" role="alert">Too many attempts. Try again in {{.RetryAfter}}.</div>
+                    {{else if .PinError}}
                     <div class="pin-error" role="alert">Incorrect PIN. Please try again.</div>
                     {{end}}
                     <form method="GET" action="/" class="pin-form">
@@ -409,14 +413,16 @@ type WebShareFile struct {
 
 // WebShareData holds template data for the web landing page.
 type WebShareData struct {
-	Alias     string
-	SessionID string
-	Files     []WebShareFile
-	FileCount int
-	TotalSize int64
-	PinLocked bool
-	PinError  bool
-	PIN       string
+	Alias           string
+	SessionID       string
+	Files           []WebShareFile
+	FileCount       int
+	TotalSize       int64
+	PinLocked       bool
+	PinError        bool
+	TooManyAttempts bool
+	RetryAfter      string
+	PIN             string
 }
 
 func fileKind(name, mime string) string {
@@ -508,15 +514,11 @@ func (h *DownloadHandler) WebShareHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	pinLocked := false
-	pinError := false
-	pin := r.URL.Query().Get("pin")
-	if h.config.PIN != "" {
-		if subtle.ConstantTimeCompare([]byte(pin), []byte(h.config.PIN)) != 1 {
-			pinLocked = true
-			pinError = pin != ""
-		}
+	pinLocked, pinError, retryAfter := h.webPINStatus(r)
+	if retryAfter > 0 {
+		setRetryAfter(w, retryAfter)
 	}
+	pin := r.URL.Query().Get("pin")
 
 	funcMap := template.FuncMap{
 		"formatBytes": cli.FormatBytes,
@@ -535,17 +537,44 @@ func (h *DownloadHandler) WebShareHandler(w http.ResponseWriter, r *http.Request
 
 	files, totalSize := buildWebShareFiles(session.Files)
 	data := WebShareData{
-		Alias:     alias,
-		SessionID: session.SessionID,
-		Files:     files,
-		FileCount: len(files),
-		TotalSize: totalSize,
-		PinLocked: pinLocked,
-		PinError:  pinError,
-		PIN:       pin,
+		Alias:           alias,
+		SessionID:       session.SessionID,
+		Files:           files,
+		FileCount:       len(files),
+		TotalSize:       totalSize,
+		PinLocked:       pinLocked,
+		PinError:        pinError,
+		TooManyAttempts: retryAfter > 0,
+		RetryAfter:      retryAfter.Round(time.Second).String(),
+		PIN:             pin,
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if retryAfter > 0 {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
 	_ = tmpl.Execute(w, data)
+}
+
+// webPINStatus evaluates the PIN for the HTML landing page without writing a
+// response, so the page can render its own lockout message.
+func (h *DownloadHandler) webPINStatus(r *http.Request) (locked, pinError bool, retry time.Duration) {
+	if h.config.PIN == "" {
+		return false, false, 0
+	}
+	ip := httputil.RemoteIP(r).String()
+	if ok, wait := h.pinLimiter.Allow(ip); !ok {
+		return true, false, wait
+	}
+	pin := r.URL.Query().Get("pin")
+	if pin == "" {
+		return true, false, 0
+	}
+	if subtle.ConstantTimeCompare([]byte(pin), []byte(h.config.PIN)) == 1 {
+		h.pinLimiter.RecordSuccess(ip)
+		return false, false, 0
+	}
+	h.pinLimiter.RecordFailure(ip)
+	return true, true, 0
 }

@@ -9,35 +9,38 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/discovery"
 	"github.com/bethropolis/localgo/pkg/events"
 	"github.com/bethropolis/localgo/pkg/help"
-	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/ipc"
+	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
 	"github.com/bethropolis/localgo/pkg/server"
 	"github.com/bethropolis/localgo/pkg/server/handlers"
 	"github.com/spf13/cobra"
-	"github.com/bethropolis/localgo/pkg/logging"
 )
 
 var (
-	serveport        int
-	serveuseHTTP     bool
-	servepin         string
-	servealias       string
-	servedir         string
-	servequiet       bool
-	servedaemon      bool
-	serveinterval    int
-	serveautoAccept  bool
-	servenoClipboard bool
-	servehistory     string
-	serveexecHook    string
-	serveopen            bool
-	servemulticastiface  string
-	serveipc             bool
+	serveport           int
+	serveuseHTTP        bool
+	servepin            string
+	servealias          string
+	servedir            string
+	servequiet          bool
+	servedaemon         bool
+	serveinterval       int
+	serveautoAccept     bool
+	servenoClipboard    bool
+	servehistory        string
+	serveexecHook       string
+	serveopen           bool
+	servemulticastiface string
+	serveipc            bool
+	servemaxFileSize    string
+	servemaxTotalSize   string
+	serveallowedSubnets []string
 )
 
 // ipcController backs the pkg/ipc control socket with live serve state.
@@ -152,6 +155,23 @@ var serveCmd = &cobra.Command{
 		}
 		if servemulticastiface != "" {
 			Cfg.MulticastInterface = servemulticastiface
+		}
+		if servemaxFileSize != "" {
+			n, err := cli.ParseSize(servemaxFileSize)
+			if err != nil {
+				return fmt.Errorf("invalid --max-file-size: %w", err)
+			}
+			Cfg.MaxFileSize = n
+		}
+		if servemaxTotalSize != "" {
+			n, err := cli.ParseSize(servemaxTotalSize)
+			if err != nil {
+				return fmt.Errorf("invalid --max-total-size: %w", err)
+			}
+			Cfg.MaxTotalSize = n
+		}
+		if len(serveallowedSubnets) > 0 {
+			Cfg.AllowedSubnets = serveallowedSubnets
 		}
 
 		// Create download directory if it doesn't exist
@@ -343,6 +363,9 @@ func init() {
 	serveCmd.Flags().BoolVar(&serveopen, "open", false, "Open download directory after transfer completes")
 	serveCmd.Flags().StringVar(&servemulticastiface, "iface", "", "Multicast network interface name")
 	serveCmd.Flags().BoolVar(&serveipc, "ipc", false, "Local control socket for third-party apps (status, peers, approve/reject transfers)")
+	serveCmd.Flags().StringVar(&servemaxFileSize, "max-file-size", "", "Maximum size per received file (e.g. 500MB, 2GiB; 0 = unlimited)")
+	serveCmd.Flags().StringVar(&servemaxTotalSize, "max-total-size", "", "Maximum total size per transfer session (e.g. 2GB; 0 = unlimited)")
+	serveCmd.Flags().StringSliceVar(&serveallowedSubnets, "allow-subnet", nil, "Restrict clients to these CIDRs (repeatable; default allow all)")
 
 	serveCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if h := help.GetCommandHelp("serve"); h != nil {

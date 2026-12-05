@@ -9,6 +9,7 @@ import (
 
 	mathrand "math/rand/v2"
 
+	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/crypto"
 	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
@@ -36,6 +37,9 @@ type Config struct {
 	AutoAccept          bool                          `json:"-"`
 	RandomFingerprint   string                        `json:"-"`
 	MaxBodySize         int64                         `json:"-"`
+	MaxFileSize         int64                         `json:"-"` // per-file receive limit (0 = unlimited)
+	MaxTotalSize        int64                         `json:"-"` // per-session receive limit (0 = unlimited)
+	AllowedSubnets      []string                      `json:"-"` // CIDRs allowed to reach the server (empty = all)
 	NoClipboard         bool                          `json:"-"` // skip clipboard; save text as a file instead
 	HistoryFile         string                        `json:"-"` // path to transfer history jsonl file
 	Quiet               bool                          `json:"-"` // quiet mode - minimal output
@@ -190,6 +194,16 @@ func LoadConfig(src *Source, logger *logging.Logger) (*Config, error) {
 	bindAddress := src.GetString("bind_address")
 	staticPeers := src.GetStringSlice("static_peers")
 	trustedFingerprints := src.GetStringSlice("trusted_fingerprints")
+	allowedSubnets := src.GetStringSlice("allowed_subnets")
+
+	maxFileSize, err := cli.ParseSize(src.GetString("max_file_size"))
+	if err != nil {
+		logger.Warnf("Invalid max_file_size: %v", err)
+	}
+	maxTotalSize, err := cli.ParseSize(src.GetString("max_total_size"))
+	if err != nil {
+		logger.Warnf("Invalid max_total_size: %v", err)
+	}
 
 	cfg := &Config{
 		Alias:               alias,
@@ -204,6 +218,9 @@ func LoadConfig(src *Source, logger *logging.Logger) (*Config, error) {
 		AutoAccept:          autoAccept,
 		RandomFingerprint:   generateRandomID(64),
 		MaxBodySize:         maxBodySize,
+		MaxFileSize:         maxFileSize,
+		MaxTotalSize:        maxTotalSize,
+		AllowedSubnets:      allowedSubnets,
 		NoClipboard:         noClipboard,
 		HistoryFile:         historyFile,
 		Quiet:               quiet,

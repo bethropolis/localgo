@@ -114,7 +114,11 @@ func (h *ReceiveHandler) UploadHandlerV2(w http.ResponseWriter, r *http.Request)
 		httputil.RespondError(w, http.StatusBadRequest, "Invalid file size")
 		return
 	}
-	bodyReader := io.LimitReader(r.Body, dto.Size)
+	limit := dto.Size
+	if h.config.MaxFileSize > 0 && limit > h.config.MaxFileSize {
+		limit = h.config.MaxFileSize
+	}
+	bodyReader := io.LimitReader(r.Body, limit)
 	bodyReader = &shutdownAwareReader{Reader: bodyReader, ctx: h.shutdownCtx}
 	defer r.Body.Close()
 

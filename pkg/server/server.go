@@ -99,8 +99,9 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	}
 }
 
-// securityMiddleware adds security headers and validates CORS origins.
-func securityMiddleware(next http.Handler) http.Handler {
+// securityMiddleware adds security headers, validates CORS origins, and
+// optionally restricts clients to a set of allowed subnets.
+func securityMiddleware(next http.Handler, allowed []*net.IPNet) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -115,8 +116,48 @@ func securityMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		if len(allowed) > 0 && !ipAllowed(httputil.RemoteIP(r), allowed) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+
 		next.ServeHTTP(w, r)
 	})
+}
+
+// parseAllowedSubnets parses CIDR strings once at startup. An invalid entry is
+// a configuration error, not something to silently ignore.
+func parseAllowedSubnets(cidrs []string) ([]*net.IPNet, error) {
+	var nets []*net.IPNet
+	for _, c := range cidrs {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		_, network, err := net.ParseCIDR(c)
+		if err != nil {
+			return nil, fmt.Errorf("invalid allowed subnet %q: %w", c, err)
+		}
+		nets = append(nets, network)
+	}
+	return nets, nil
+}
+
+// ipAllowed reports whether ip is in one of the allowed networks. Loopback is
+// always allowed so local health checks keep working.
+func ipAllowed(ip net.IP, allowed []*net.IPNet) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	for _, network := range allowed {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // withBodyLimit caps request bodies when a positive limit is configured.
@@ -199,6 +240,11 @@ func (s *Server) configureRoutes() {
 func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	s.configureRoutes()
 
+	allowedNets, err := parseAllowedSubnets(s.config.AllowedSubnets)
+	if err != nil {
+		return err
+	}
+
 	bindHost := "0.0.0.0"
 	if s.config.BindAddress != "" {
 		bindHost = s.config.BindAddress
@@ -207,7 +253,7 @@ func (s *Server) Start(ctx context.Context, readyChan chan<- struct{}) error {
 	addr := fmt.Sprintf("%s:%d", bindHost, s.config.Port)
 	s.httpServer = &http.Server{
 		Addr:              addr,
-		Handler:           withBodyLimit(securityMiddleware(s.router), s.config.MaxBodySize),
+		Handler:           withBodyLimit(securityMiddleware(s.router, allowedNets), s.config.MaxBodySize),
 		ReadTimeout:       0, // body timeout handled by MaxBytesReader / LimitReader
 		WriteTimeout:      300 * time.Second,
 		ReadHeaderTimeout: 30 * time.Second,

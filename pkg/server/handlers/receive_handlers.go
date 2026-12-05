@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -36,6 +35,7 @@ type ReceiveHandler struct {
 	historyLog     *history.Logger
 	promptMutex    sync.Mutex
 	shutdownCtx    context.Context
+	pinLimiter     *PINLimiter
 	// pending, when non-nil, routes accept/reject decisions to an external
 	// controller (see EnableTransferHook, pkg/ipc) instead of the
 	// interactive terminal prompt.
@@ -61,6 +61,7 @@ func NewReceiveHandler(cfg *config.Config, receiveService *services.ReceiveServi
 		logger:         logger,
 		historyLog:     historyLog,
 		shutdownCtx:    shutdownCtx,
+		pinLimiter:     NewPINLimiter(),
 	}
 }
 
@@ -83,12 +84,8 @@ func (h *ReceiveHandler) PrepareUploadHandlerV2(w http.ResponseWriter, r *http.R
 	}
 
 	// --- PIN Check ---
-	if h.config.PIN != "" {
-		pin := r.URL.Query().Get("pin")
-		if subtle.ConstantTimeCompare([]byte(pin), []byte(h.config.PIN)) != 1 {
-			httputil.RespondError(w, http.StatusUnauthorized, "Invalid PIN")
-			return
-		}
+	if !checkPIN(w, r, h.pinLimiter, h.config.PIN) {
+		return
 	}
 
 	// --- Decode Request ---
@@ -239,6 +236,24 @@ func (h *ReceiveHandler) PrepareUploadHandlerV2(w http.ResponseWriter, r *http.R
 			return
 		}
 		totalSize += f.Size
+	}
+
+	// --- Size Quotas ---
+	if h.config.MaxFileSize > 0 {
+		for _, f := range requestDto.Files {
+			if f.Size > h.config.MaxFileSize {
+				h.logger.Warnf("Rejected transfer from %s: file '%s' (%s) exceeds max_file_size (%s)",
+					cli.Sanitize(requestDto.Info.Alias), cli.Sanitize(f.FileName), cli.FormatBytes(f.Size), cli.FormatBytes(h.config.MaxFileSize))
+				httputil.RespondError(w, http.StatusRequestEntityTooLarge, "File exceeds the receiver's size limit")
+				return
+			}
+		}
+	}
+	if h.config.MaxTotalSize > 0 && totalSize > h.config.MaxTotalSize {
+		h.logger.Warnf("Rejected transfer from %s: total %s exceeds max_total_size (%s)",
+			cli.Sanitize(requestDto.Info.Alias), cli.FormatBytes(totalSize), cli.FormatBytes(h.config.MaxTotalSize))
+		httputil.RespondError(w, http.StatusRequestEntityTooLarge, "Transfer exceeds the receiver's total size limit")
+		return
 	}
 
 	freeSpace, fsErr := storage.CheckFreeSpace(h.config.DownloadDir)

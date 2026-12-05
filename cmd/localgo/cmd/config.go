@@ -17,41 +17,44 @@ import (
 
 // configKey describes a known config key with its type and valid values.
 type configKey struct {
-	typ     string      // "string", "int", "bool", "enum", "slice"
-	enums   []string    // valid values for enum type
-	intMin  int         // minimum for int type
-	intMax  int         // maximum for int type
-	defVal  interface{} // default value
+	typ    string      // "string", "int", "bool", "enum", "slice"
+	enums  []string    // valid values for enum type
+	intMin int         // minimum for int type
+	intMax int         // maximum for int type
+	defVal interface{} // default value
 }
 
 var knownConfigKeys = map[string]configKey{
-	"alias":                      {typ: "string"},
-	"port":                       {typ: "int", intMin: 1, intMax: 65535, defVal: 53317},
-	"multicast_group":            {typ: "string", defVal: "224.0.0.167"},
-	"device_model":               {typ: "string"},
-	"device_type":                {typ: "enum", enums: []string{"desktop", "mobile", "headless", "server"}},
-	"auto_accept":                {typ: "bool"},
-	"no_clipboard":               {typ: "bool"},
-	"quiet":                      {typ: "bool"},
-	"history":                    {typ: "string"},
-	"exec":                       {typ: "string"},
-	"concurrency":                {typ: "int", intMin: 1, intMax: 32, defVal: 4},
-	"shell":                      {typ: "string"},
-	"multicast_interface":        {typ: "string"},
-	"discovery_strategy":         {typ: "enum", enums: []string{"full", "fast"}},
-	"file_conflict_resolution":   {typ: "enum", enums: []string{"rename", "overwrite", "skip"}},
-	"bind_address":               {typ: "string"},
-	"static_peers":               {typ: "slice"},
-	"trusted_fingerprints":       {typ: "slice"},
-	"clipboard_write_cmd":        {typ: "string"},
-	"clipboard_read_cmd":         {typ: "string"},
-	"tls_cert":                   {typ: "string"},
-	"tls_key":                    {typ: "string"},
-	"notification_cmd":           {typ: "string"},
-	"force_http":                 {typ: "bool"},
-	"download_dir":               {typ: "string"},
-	"max_body_size":              {typ: "int", intMin: 0, intMax: 1 << 30},
-	"security_dir":               {typ: "string"},
+	"alias":                    {typ: "string"},
+	"port":                     {typ: "int", intMin: 1, intMax: 65535, defVal: 53317},
+	"multicast_group":          {typ: "string", defVal: "224.0.0.167"},
+	"device_model":             {typ: "string"},
+	"device_type":              {typ: "enum", enums: []string{"desktop", "mobile", "headless", "server"}},
+	"auto_accept":              {typ: "bool"},
+	"no_clipboard":             {typ: "bool"},
+	"quiet":                    {typ: "bool"},
+	"history":                  {typ: "string"},
+	"exec":                     {typ: "string"},
+	"concurrency":              {typ: "int", intMin: 1, intMax: 32, defVal: 4},
+	"shell":                    {typ: "string"},
+	"multicast_interface":      {typ: "string"},
+	"discovery_strategy":       {typ: "enum", enums: []string{"full", "fast"}},
+	"file_conflict_resolution": {typ: "enum", enums: []string{"rename", "overwrite", "skip"}},
+	"bind_address":             {typ: "string"},
+	"static_peers":             {typ: "slice"},
+	"trusted_fingerprints":     {typ: "slice"},
+	"clipboard_write_cmd":      {typ: "string"},
+	"clipboard_read_cmd":       {typ: "string"},
+	"tls_cert":                 {typ: "string"},
+	"tls_key":                  {typ: "string"},
+	"notification_cmd":         {typ: "string"},
+	"force_http":               {typ: "bool"},
+	"download_dir":             {typ: "string"},
+	"max_body_size":            {typ: "int", intMin: 0, intMax: 1 << 30},
+	"max_file_size":            {typ: "string", defVal: "0"},
+	"max_total_size":           {typ: "string", defVal: "0"},
+	"allowed_subnets":          {typ: "slice"},
+	"security_dir":             {typ: "string"},
 }
 
 // closeMatches returns keys whose Levenshtein distance is <= 2.

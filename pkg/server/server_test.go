@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,7 @@ func TestSecurityMiddleware_Origin(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := securityMiddleware(next)
+	handler := securityMiddleware(next, nil)
 
 	const requestHost = "192.168.1.5:53317"
 
@@ -106,5 +107,72 @@ func TestWithBodyLimit(t *testing.T) {
 
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusRequestEntityTooLarge)
+	}
+}
+
+func TestParseAllowedSubnets(t *testing.T) {
+	nets, err := parseAllowedSubnets([]string{"192.168.1.0/24", " 2001:db8::/32 ", ""})
+	if err != nil {
+		t.Fatalf("parseAllowedSubnets: %v", err)
+	}
+	if len(nets) != 2 {
+		t.Fatalf("got %d networks, want 2", len(nets))
+	}
+	if _, err := parseAllowedSubnets([]string{"not-a-cidr"}); err == nil {
+		t.Fatal("expected an error for an invalid CIDR")
+	}
+}
+
+func TestIPAllowed(t *testing.T) {
+	nets, err := parseAllowedSubnets([]string{"192.168.1.0/24", "2001:db8::/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		ip   string
+		want bool
+	}{
+		{"192.168.1.10", true},
+		{"10.0.0.1", false},
+		{"127.0.0.1", true},
+		{"::1", true},
+		{"2001:db8::5", true},
+		{"2001:db9::5", false},
+	}
+	for _, tt := range tests {
+		if got := ipAllowed(net.ParseIP(tt.ip), nets); got != tt.want {
+			t.Errorf("ipAllowed(%s) = %v, want %v", tt.ip, got, tt.want)
+		}
+	}
+	if !ipAllowed(nil, nets) {
+		t.Error("nil IP should not be rejected by the allowlist")
+	}
+}
+
+func TestSecurityMiddleware_SubnetAllowlist(t *testing.T) {
+	allowed, err := parseAllowedSubnets([]string{"10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := securityMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), allowed)
+
+	tests := []struct {
+		remote string
+		want   int
+	}{
+		{"192.168.1.5:1234", http.StatusForbidden},
+		{"10.1.2.3:1234", http.StatusOK},
+		{"127.0.0.1:1234", http.StatusOK},
+	}
+	for _, tt := range tests {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = tt.remote
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tt.want {
+			t.Errorf("remote %s: got %d, want %d", tt.remote, w.Code, tt.want)
+		}
 	}
 }
