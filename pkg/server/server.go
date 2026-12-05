@@ -227,6 +227,11 @@ func (s *Server) configureRoutes() {
 	// Download Handlers
 	downloadHandler := handlers.NewDownloadHandler(s.config, s.sendService, s.logger)
 	downloadHandler.SetShutdownFn(s.RequestShutdown)
+	maxDownloads := s.config.MaxDownloads
+	if maxDownloads == 0 && s.config.ShareOnce {
+		maxDownloads = 1
+	}
+	downloadHandler.SetBounds(maxDownloads, s.config.ShareRateLimit)
 	s.router.HandleFunc("POST /api/localsend/v2/prepare-download", downloadHandler.PrepareDownloadHandler)
 	s.router.HandleFunc("GET /api/localsend/v2/download", downloadHandler.DownloadHandler)
 

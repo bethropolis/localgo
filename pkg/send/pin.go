@@ -10,6 +10,11 @@ import (
 	"golang.org/x/term"
 )
 
+// PromptForPIN exposes the interactive PIN prompt to other commands.
+func PromptForPIN(reason string) (string, bool) {
+	return promptForPIN(reason)
+}
+
 // promptForPIN asks the receiver's PIN on the terminal. It reports false
 // when no prompt is possible (non-TTY, or --json where the caller must stay
 // machine-readable), in which case a pin_required event is emitted for

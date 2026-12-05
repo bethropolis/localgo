@@ -52,6 +52,8 @@ type Config struct {
 	FileConflictResolve string                        `json:"-"` // conflict resolution: "rename" (default), "overwrite", "skip"
 	BindAddress         string                        `json:"-"` // bind to specific interface/IP for listening
 	ShareOnce           bool                          `json:"-"` // stop after first download (--once)
+	MaxDownloads        int64                         `json:"-"` // stop after N downloads (0 = unlimited)
+	ShareRateLimit      int64                         `json:"-"` // download bandwidth cap in bytes/sec (0 = unlimited)
 	StaticPeers         []string                      `json:"-"` // statically defined peer addresses for Tier 1 cache probe
 	TrustedFingerprints []string                      `json:"-"` // fingerprints that bypass the transfer acceptance prompt
 

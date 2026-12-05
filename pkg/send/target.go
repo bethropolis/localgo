@@ -56,6 +56,11 @@ func matchRecipient(devices []*model.Device, query string) (*model.Device, error
 	return nil, nil
 }
 
+// MatchRecipient exposes recipient matching for other commands (pull, trust).
+func MatchRecipient(devices []*model.Device, query string) (*model.Device, error) {
+	return matchRecipient(devices, query)
+}
+
 func ambiguousRecipient(query string, devices []*model.Device) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "recipient %q matches multiple devices: ", query)

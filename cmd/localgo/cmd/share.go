@@ -16,6 +16,7 @@ import (
 	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
+	"github.com/bethropolis/localgo/pkg/ratelimit"
 	"github.com/bethropolis/localgo/pkg/server"
 	"github.com/google/uuid"
 	"github.com/mdp/qrterminal/v3"
@@ -38,6 +39,9 @@ var (
 	shareconcurrency    int
 	sharemulticastiface string
 	shareOnce           bool
+	shareExpires        string
+	shareMaxDownloads   int64
+	shareRateLimit      string
 )
 
 var shareCmd = &cobra.Command{
@@ -100,6 +104,24 @@ var shareCmd = &cobra.Command{
 		}
 		if shareOnce {
 			Cfg.ShareOnce = true
+		}
+		if shareMaxDownloads > 0 {
+			Cfg.MaxDownloads = shareMaxDownloads
+		}
+		if shareRateLimit != "" {
+			rate, err := ratelimit.ParseRate(shareRateLimit)
+			if err != nil {
+				return err
+			}
+			Cfg.ShareRateLimit = rate
+		}
+		var expires time.Duration
+		if shareExpires != "" {
+			d, err := time.ParseDuration(shareExpires)
+			if err != nil {
+				return fmt.Errorf("invalid --expires: %w", err)
+			}
+			expires = d
 		}
 
 		protocol := "HTTPS"
@@ -204,6 +226,14 @@ var shareCmd = &cobra.Command{
 
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
+		if expires > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, expires)
+			defer cancel()
+			if !sharequiet {
+				cli.PrintInfo("Expires at: %s", time.Now().Add(expires).Format(time.RFC3339))
+			}
+		}
 
 		// Start server first to determine the actual port
 		serverErrChan := make(chan error, 1)
@@ -303,6 +333,9 @@ func init() {
 	shareCmd.Flags().IntVar(&shareconcurrency, "concurrency", 0, "Max parallel uploads (0 = use default)")
 	shareCmd.Flags().StringVar(&sharemulticastiface, "iface", "", "Multicast network interface name")
 	shareCmd.Flags().BoolVar(&shareOnce, "once", false, "Stop sharing automatically after the first download completes")
+	shareCmd.Flags().StringVar(&shareExpires, "expires", "", "Stop sharing after a duration (e.g. 10m, 1h)")
+	shareCmd.Flags().Int64Var(&shareMaxDownloads, "max-downloads", 0, "Stop sharing after N completed downloads")
+	shareCmd.Flags().StringVar(&shareRateLimit, "rate-limit", "", "Download bandwidth cap (e.g. 10MB/s)")
 
 	shareCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if h := help.GetCommandHelp("share"); h != nil {
