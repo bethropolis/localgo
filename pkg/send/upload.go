@@ -15,6 +15,7 @@ import (
 
 	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
+	"github.com/bethropolis/localgo/pkg/ratelimit"
 )
 
 // memReadSeekCloser wraps a *bytes.Reader to implement io.ReadSeekCloser.
@@ -30,7 +31,27 @@ type fileReader interface {
 	io.Closer
 }
 
-func uploadFile(ctx context.Context, client *http.Client, device *model.Device, filePath, fileID, sessionID, token, scheme, pin string, trackProgress func(int64), logger *logging.Logger) error {
+// uploadOptions carries the per-send transfer controls.
+type uploadOptions struct {
+	limiter *ratelimit.Limiter
+	retries int
+}
+
+type noopCloser struct{}
+
+func (noopCloser) Close() error { return nil }
+
+// uploadStatusError reports a non-200 receiver response.
+type uploadStatusError struct {
+	status     int
+	statusText string
+}
+
+func (e *uploadStatusError) Error() string {
+	return "upload request failed with status: " + e.statusText
+}
+
+func uploadFile(ctx context.Context, client *http.Client, device *model.Device, filePath, fileID, sessionID, token, scheme, pin string, trackProgress func(int64), logger *logging.Logger, opts uploadOptions) error {
 	if logger == nil {
 		logger = logging.NewQuiet()
 	}
@@ -46,26 +67,63 @@ func uploadFile(ctx context.Context, client *http.Client, device *model.Device, 
 		return fmt.Errorf("failed to get file stats: %w", err)
 	}
 
-	return uploadStream(ctx, client, device, file, stat.Size(), fileID, sessionID, token, scheme, pin, trackProgress, logger)
+	return uploadStream(ctx, client, device, file, stat.Size(), fileID, sessionID, token, scheme, pin, trackProgress, logger, opts)
 }
 
-func uploadStream(ctx context.Context, client *http.Client, device *model.Device, r fileReader, size int64, fileID, sessionID, token, scheme, pin string, trackProgress func(int64), logger *logging.Logger) error {
+func uploadStream(ctx context.Context, client *http.Client, device *model.Device, r fileReader, size int64, fileID, sessionID, token, scheme, pin string, trackProgress func(int64), logger *logging.Logger, opts uploadOptions) error {
 	if logger == nil {
 		logger = logging.NewQuiet()
 	}
 
+	attempts := opts.retries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			if _, err := r.Seek(0, io.SeekStart); err != nil {
+				return lastErr
+			}
+			if err := sleepBackoff(ctx, attempt); err != nil {
+				return err
+			}
+			logger.Warnf("Retrying upload (attempt %d/%d) after: %v", attempt+1, attempts, lastErr)
+		}
+
+		lastErr = uploadAttempt(ctx, client, device, r, size, fileID, sessionID, token, scheme, pin, trackProgress, opts.limiter)
+		if lastErr == nil {
+			return nil
+		}
+		if !isRetryableUpload(lastErr, ctx) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+// uploadAttempt performs a single /upload request.
+func uploadAttempt(ctx context.Context, client *http.Client, device *model.Device, r fileReader, size int64, fileID, sessionID, token, scheme, pin string, trackProgress func(int64), limiter *ratelimit.Limiter) error {
 	endpoint := fmt.Sprintf("%s://%s/api/localsend/v2/upload?sessionId=%s&fileId=%s&token=%s", scheme, net.JoinHostPort(device.IP, strconv.Itoa(device.Port)), sessionID, fileID, token)
 	if pin != "" {
 		endpoint += "&pin=" + url.QueryEscape(pin)
 	}
 
-	var body io.ReadCloser = io.NopCloser(r)
-	if trackProgress != nil {
-		bar := &progressBar{current: 0, track: trackProgress}
-		body = &progressTracker{Reader: r, Closer: r, bar: bar}
+	var src io.Reader = r
+	if limiter != nil {
+		src = ratelimit.NewReaderWithLimiter(ctx, src, limiter)
 	}
 
-	// Wrap with idle timeout: cancel request if no data flows for 15s
+	var body io.ReadCloser
+	if trackProgress != nil {
+		bar := &progressBar{current: 0, track: trackProgress}
+		body = &progressTracker{Reader: src, Closer: noopCloser{}, bar: bar}
+	} else {
+		body = io.NopCloser(src)
+	}
+
+	// Wrap with idle timeout: cancel request if no data flows for 15s.
 	uploadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	body = NewIdleTimeoutReader(body, 15*time.Second, cancel)
@@ -73,7 +131,6 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 
 	req, err := http.NewRequestWithContext(uploadCtx, http.MethodPost, endpoint, body)
 	if err != nil {
-		cancel()
 		return fmt.Errorf("failed to create upload request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -89,10 +146,39 @@ func uploadStream(ctx context.Context, client *http.Client, device *model.Device
 		if resp.StatusCode == http.StatusUnprocessableEntity {
 			return fmt.Errorf("upload rejected: receiver failed integrity verification (422 Unprocessable Entity)")
 		}
-		return fmt.Errorf("upload request failed with status: %s", resp.Status)
+		return &uploadStatusError{status: resp.StatusCode, statusText: resp.Status}
 	}
-
 	return nil
+}
+
+// isRetryableUpload allows retrying transient network/5xx failures but never
+// 4xx responses or a cancelled/expired parent context.
+func isRetryableUpload(err error, ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var se *uploadStatusError
+	if errors.As(err, &se) {
+		return se.status >= 500
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return true
+}
+
+// sleepBackoff waits 500ms, then 1.5s, 4.5s, ... while respecting ctx.
+func sleepBackoff(ctx context.Context, attempt int) error {
+	d := 500 * time.Millisecond
+	for i := 1; i < attempt; i++ {
+		d *= 3
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }
 
 // describeUploadError distinguishes a user cancellation (parent context

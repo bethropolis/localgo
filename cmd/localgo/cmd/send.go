@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/localgo/pkg/cli"
 	"github.com/bethropolis/localgo/pkg/clipboard"
@@ -20,6 +21,7 @@ import (
 	"github.com/bethropolis/localgo/pkg/logging"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
+	"github.com/bethropolis/localgo/pkg/ratelimit"
 	"github.com/bethropolis/localgo/pkg/send"
 	"github.com/charmbracelet/huh/spinner"
 	"github.com/spf13/cobra"
@@ -40,6 +42,12 @@ var (
 	sendpin            string
 	sendzip            bool
 	sendjson           bool
+	sendrecursive      bool
+	sendexclude        []string
+	sendstdinName      string
+	sendverify         bool
+	sendretries        int
+	sendrateLimit      string
 )
 
 var sendCmd = &cobra.Command{
@@ -67,14 +75,38 @@ var sendCmd = &cobra.Command{
 		}
 
 		if sendstdin {
-			textBytes, err := io.ReadAll(cmd.InOrStdin())
+			name := sendstdinName
+			if name == "" {
+				name = "stdin.txt"
+			}
+			tmp, err := os.CreateTemp("", "localgo-stdin-*")
+			if err != nil {
+				return fmt.Errorf("failed to spool stdin: %w", err)
+			}
+			defer os.Remove(tmp.Name())
+			size, err := io.Copy(tmp, cmd.InOrStdin())
+			tmp.Close()
 			if err != nil {
 				return fmt.Errorf("failed to read from standard input: %w", err)
 			}
-			if len(textBytes) == 0 {
+			if size == 0 {
 				return fmt.Errorf("standard input is empty")
 			}
-			sendOpts = append(sendOpts, send.WithInMemoryFile("stdin.txt", textBytes))
+			// Small unnamed UTF-8 text keeps clipboard-message semantics;
+			// named or binary/large input is sent as a real file.
+			asText := sendstdinName == "" && size <= 1<<20
+			if asText {
+				data, readErr := os.ReadFile(tmp.Name())
+				if readErr != nil || !utf8.Valid(data) {
+					asText = false
+				} else {
+					sendOpts = append(sendOpts, send.WithInMemoryFile("stdin.txt", data))
+				}
+			}
+			if !asText {
+				files = append(files, tmp.Name())
+				sendOpts = append(sendOpts, send.WithRemoteName(tmp.Name(), name))
+			}
 		}
 
 		if sendclipboard {
@@ -108,9 +140,11 @@ var sendCmd = &cobra.Command{
 			}
 		}
 
-		// Handle directories: compress to a temp zip when --zip is set,
-		// otherwise fail with a hint (raw directory trees are never sent
-		// implicitly). Applies to both the --ip and discovery send paths.
+		// Handle directories: --zip compresses to a temp archive,
+		// -r/--recursive sends the tree as-is, and neither is an error.
+		if sendrecursive && sendzip {
+			return fmt.Errorf("cannot use both --recursive and --zip")
+		}
 		var tempZips []string
 		defer func() {
 			for _, tz := range tempZips {
@@ -125,19 +159,23 @@ var sendCmd = &cobra.Command{
 				processedFiles = append(processedFiles, file)
 				continue
 			}
-			if !sendzip {
-				return fmt.Errorf("'%s' is a directory; use --zip to compress and send it as an archive", file)
+			switch {
+			case sendzip:
+				if !Cfg.Quiet {
+					cli.PrintInfo("Compressing directory '%s'...", filepath.Base(file))
+				}
+				zipPath, err := zipDirToTemp(file)
+				if err != nil {
+					return fmt.Errorf("failed to compress directory %s: %w", file, err)
+				}
+				tempZips = append(tempZips, zipPath)
+				processedFiles = append(processedFiles, zipPath)
+				sendOpts = append(sendOpts, send.WithRemoteName(zipPath, zipArchiveName(file)))
+			case sendrecursive:
+				processedFiles = append(processedFiles, file)
+			default:
+				return fmt.Errorf("'%s' is a directory; use -r/--recursive to send it as-is or --zip to compress it", file)
 			}
-			if !Cfg.Quiet {
-				cli.PrintInfo("Compressing directory '%s'...", filepath.Base(file))
-			}
-			zipPath, err := zipDirToTemp(file)
-			if err != nil {
-				return fmt.Errorf("failed to compress directory %s: %w", file, err)
-			}
-			tempZips = append(tempZips, zipPath)
-			processedFiles = append(processedFiles, zipPath)
-			sendOpts = append(sendOpts, send.WithRemoteName(zipPath, zipArchiveName(file)))
 		}
 		files = processedFiles
 
@@ -157,6 +195,28 @@ var sendCmd = &cobra.Command{
 		}
 		if sendpin != "" {
 			Cfg.PIN = sendpin
+		}
+
+		if len(sendexclude) > 0 {
+			sendOpts = append(sendOpts, send.WithExcludePatterns(sendexclude))
+		}
+		if sendverify {
+			sendOpts = append(sendOpts, send.WithVerify(true))
+		}
+		if cmd.Flags().Changed("retries") {
+			sendOpts = append(sendOpts, send.WithRetries(sendretries))
+		}
+		if sendrateLimit != "" {
+			rate, err := ratelimit.ParseRate(sendrateLimit)
+			if err != nil {
+				return err
+			}
+			sendOpts = append(sendOpts, send.WithRateLimit(rate))
+		}
+
+		// A bare IP or host:port passed to --to is a direct target.
+		if sendip == "" && sendto != "" && looksLikeAddress(sendto) {
+			sendip = sendto
 		}
 
 		// Count what is actually sent: files (including zipped dirs) plus any
@@ -405,6 +465,12 @@ func init() {
 	sendCmd.Flags().BoolVarP(&sendquick, "quick", "q", false, "Skip subnet scan; use cache + multicast only")
 	sendCmd.Flags().StringVar(&sendpin, "pin", "", "PIN for receiver authentication")
 	sendCmd.Flags().BoolVarP(&sendzip, "zip", "z", false, "Zip directories before sending")
+	sendCmd.Flags().BoolVarP(&sendrecursive, "recursive", "r", false, "Send directories recursively without zipping")
+	sendCmd.Flags().StringSliceVar(&sendexclude, "exclude", nil, "Glob patterns to skip when sending directories")
+	sendCmd.Flags().StringVar(&sendstdinName, "name", "", "Filename for --stdin content (forces file semantics)")
+	sendCmd.Flags().BoolVar(&sendverify, "verify", false, "Send SHA-256 digests for integrity verification")
+	sendCmd.Flags().IntVar(&sendretries, "retries", 2, "Retries for transient upload failures")
+	sendCmd.Flags().StringVar(&sendrateLimit, "rate-limit", "", "Upload bandwidth cap (e.g. 10MB/s)")
 	sendCmd.Flags().BoolVar(&sendjson, "json", false, "Machine-readable NDJSON progress events on stdout")
 
 	sendCmd.RegisterFlagCompletionFunc("to", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -428,4 +494,16 @@ func init() {
 			help.ShowCommandHelp(*h)
 		}
 	})
+}
+
+// looksLikeAddress reports whether a --to value is an IP or host:port rather
+// than a device alias.
+func looksLikeAddress(s string) bool {
+	if net.ParseIP(s) != nil {
+		return true
+	}
+	if _, _, err := net.SplitHostPort(s); err == nil {
+		return true
+	}
+	return false
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/bethropolis/localgo/pkg/metadata"
 	"github.com/bethropolis/localgo/pkg/model"
 	"github.com/bethropolis/localgo/pkg/network"
+	"github.com/bethropolis/localgo/pkg/ratelimit"
 	"github.com/google/uuid"
 )
 
@@ -39,6 +40,11 @@ type sendConfig struct {
 	// remoteNames overrides the filename the receiver sees for a local
 	// path (e.g. temp directory zips sent under a clean "<dir>.zip" name).
 	remoteNames map[string]string
+	exclude     []string
+	verify      bool
+	retries     int
+	retriesSet  bool
+	rateLimit   int64
 }
 
 type memFile struct {
@@ -64,6 +70,32 @@ func WithRemoteName(localPath, remoteName string) SendOption {
 	}
 }
 
+// WithExcludePatterns skips files and directories matching the given globs
+// during a recursive directory walk.
+func WithExcludePatterns(patterns []string) SendOption {
+	return func(c *sendConfig) { c.exclude = patterns }
+}
+
+// WithVerify computes a SHA-256 digest for each file before upload. The
+// receiver already verifies it and returns HTTP 422 on mismatch.
+func WithVerify(verify bool) SendOption {
+	return func(c *sendConfig) { c.verify = verify }
+}
+
+// WithRetries sets how many times a transient upload failure is retried.
+func WithRetries(n int) SendOption {
+	return func(c *sendConfig) {
+		c.retries = n
+		c.retriesSet = true
+	}
+}
+
+// WithRateLimit caps the total upload bandwidth in bytes per second across
+// all concurrent workers.
+func WithRateLimit(bytesPerSec int64) SendOption {
+	return func(c *sendConfig) { c.rateLimit = bytesPerSec }
+}
+
 // applyRemoteNameOverrides rewrites fileMap destinations for explicitly
 // overridden local paths. Unknown paths are ignored.
 func applyRemoteNameOverrides(fileMap map[string]string, overrides map[string]string) {
@@ -72,6 +104,20 @@ func applyRemoteNameOverrides(fileMap map[string]string, overrides map[string]st
 			fileMap[localPath] = remoteName
 		}
 	}
+}
+
+// hashFileSHA256 streams a file through SHA-256.
+func hashFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // SendFiles sends files or directories to a recipient.
@@ -100,15 +146,19 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 	logger.Info("Probing cached peers...")
 	cacheCtx, cancelCache := context.WithTimeout(ctx, 400*time.Millisecond)
 	// ProbeCached calls the callback from one goroutine per peer.
-	var targetMu sync.Mutex
+	var cachedDevices []*model.Device
+	var cacheMu sync.Mutex
 	discovery.ProbeCached(cacheCtx, peerCache, func(device *model.Device) {
-		targetMu.Lock()
-		defer targetMu.Unlock()
-		if device.Alias == recipientAlias && targetDevice == nil {
-			targetDevice = device
-		}
+		cacheMu.Lock()
+		cachedDevices = append(cachedDevices, device)
+		cacheMu.Unlock()
 	}, logger)
 	cancelCache()
+	if matched, matchErr := matchRecipient(cachedDevices, recipientAlias); matchErr != nil {
+		return matchErr
+	} else if matched != nil {
+		targetDevice = matched
+	}
 
 	// --- Tier 1b: Static Peers Probe (400ms per peer) ---
 	if targetDevice == nil && len(cfg.StaticPeers) > 0 {
@@ -163,13 +213,11 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 	discoverySvc := discovery.NewService(discoverySvcConfig, multicast, logger)
 	discoverySvc.SetPeerCache(peerCache)
 
-	foundChan := make(chan *model.Device, 1)
+	foundChan := make(chan *model.Device, 16)
 	discoverySvc.AddDeviceHandler(func(device *model.Device) {
-		if device.Alias == recipientAlias {
-			select {
-			case foundChan <- device:
-			default:
-			}
+		select {
+		case foundChan <- device:
+		default:
 		}
 	})
 
@@ -193,16 +241,33 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 		logger.Warnf("Multicast start failed: %v", err)
 	}
 
-	select {
-	case device := <-foundChan:
-		logger.Infof("Discovered recipient via multicast: %s (%s)", device.Alias, device.IP)
-		targetDevice = device
-		discoverySvc.Stop()
-	case <-multicastCtx.Done():
-		logger.Info("Multicast discovery timed out")
+	var multicastDevices []*model.Device
+	var multicastMatchErr error
+multicastLoop:
+	for {
+		select {
+		case device := <-foundChan:
+			multicastDevices = append(multicastDevices, device)
+			matched, matchErr := matchRecipient(multicastDevices, recipientAlias)
+			if matchErr != nil {
+				multicastMatchErr = matchErr
+				break multicastLoop
+			}
+			if matched != nil {
+				logger.Infof("Discovered recipient via multicast: %s (%s)", matched.Alias, matched.IP)
+				targetDevice = matched
+				break multicastLoop
+			}
+		case <-multicastCtx.Done():
+			logger.Info("Multicast discovery timed out")
+			break multicastLoop
+		}
 	}
 	cancelMulticast()
 	discoverySvc.Stop()
+	if multicastMatchErr != nil {
+		return multicastMatchErr
+	}
 
 	if targetDevice != nil {
 		if err := VerifyDeviceFingerprint(peerCache, targetDevice); err != nil {
@@ -244,12 +309,11 @@ func SendFiles(ctx context.Context, cfg *config.Config, filePaths []string, reci
 		return fmt.Errorf("HTTP discovery failed: %w", err)
 	}
 
-	for _, device := range foundDevices {
-		if device.Alias == recipientAlias {
-			targetDevice = device
-			break
-		}
+	matched, matchErr := matchRecipient(foundDevices, recipientAlias)
+	if matchErr != nil {
+		return matchErr
 	}
+	targetDevice = matched
 
 	if targetDevice == nil {
 		return fmt.Errorf("recipient '%s' not found on network after all discovery tiers", recipientAlias)
@@ -347,7 +411,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 		opt(&sc)
 	}
 
-	fileMap, err := getFilesWithRelativePaths(filePaths)
+	fileMap, err := getFilesWithRelativePaths(filePaths, sc.exclude)
 	if err != nil {
 		return fmt.Errorf("failed to process file paths: %w", err)
 	}
@@ -428,6 +492,13 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 			FileType: contentType,
 			Metadata: metadataPtr,
 		}
+		if sc.verify {
+			sum, hashErr := hashFileSHA256(filePath)
+			if hashErr != nil {
+				return fmt.Errorf("failed to hash %s: %w", filePath, hashErr)
+			}
+			fileDto.SHA256 = &sum
+		}
 
 		filesDtoMap[fileDto.ID] = fileDto
 		filePathMap[fileDto.ID] = filePath
@@ -449,6 +520,11 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 			Size:     int64(len(mf.content)),
 			FileType: contentType,
 			Preview:  &preview,
+		}
+		if sc.verify {
+			sum := sha256.Sum256(mf.content)
+			encoded := hex.EncodeToString(sum[:])
+			fileDto.SHA256 = &encoded
 		}
 
 		filesDtoMap[id] = fileDto
@@ -528,6 +604,17 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 	}
 	sem := make(chan struct{}, concurrency)
 
+	// One limiter is shared by all workers so --rate-limit caps total bandwidth.
+	var limiter *ratelimit.Limiter
+	if sc.rateLimit > 0 {
+		limiter = ratelimit.New(sc.rateLimit)
+	}
+	retries := 2
+	if sc.retriesSet {
+		retries = sc.retries
+	}
+	uploadOpts := uploadOptions{limiter: limiter, retries: retries}
+
 	for fileID, token := range prepareResponse.Files {
 		if reader, ok := memReaders[fileID]; ok {
 			displayName := filesDtoMap[fileID].FileName
@@ -549,7 +636,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 				defer func() { <-sem }()
 
 				logger.Infof("Uploading in-memory file: %s", name)
-				err := uploadStream(ctx, client, device, rdr, sz, fID, prepareResponse.SessionID, tkn, scheme, cfg.PIN, track, logger)
+				err := uploadStream(ctx, client, device, rdr, sz, fID, prepareResponse.SessionID, tkn, scheme, cfg.PIN, track, logger, uploadOpts)
 				if err != nil {
 					logger.Errorf("Failed to upload %s: %v", name, err)
 					cli.EmitEvent(cli.IPCEvent{Type: cli.EventError, File: name, Error: err.Error()})
@@ -584,7 +671,7 @@ func SendToDevice(ctx context.Context, cfg *config.Config, device *model.Device,
 				defer func() { <-sem }()
 
 				logger.Infof("Uploading file: %s", filepath.Base(fPath))
-				err := uploadFile(ctx, client, device, fPath, fID, prepareResponse.SessionID, tkn, scheme, cfg.PIN, track, logger)
+				err := uploadFile(ctx, client, device, fPath, fID, prepareResponse.SessionID, tkn, scheme, cfg.PIN, track, logger, uploadOpts)
 				if err != nil {
 					logger.Errorf("Failed to upload file %s: %v", filepath.Base(fPath), err)
 					cli.EmitEvent(cli.IPCEvent{Type: cli.EventError, File: name, Error: err.Error()})

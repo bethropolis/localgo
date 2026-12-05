@@ -198,7 +198,7 @@ func TestUploadStream_EscapesPIN(t *testing.T) {
 	const pin = "a&b= c"
 	err = uploadStream(context.Background(), srv.Client(), device,
 		&memReadSeekCloser{bytes.NewReader([]byte("x"))}, 1,
-		"file", "session", "token", "http", pin, nil, testLoggerSend)
+		"file", "session", "token", "http", pin, nil, testLoggerSend, uploadOptions{})
 	if err != nil {
 		t.Fatalf("uploadStream: %v", err)
 	}
