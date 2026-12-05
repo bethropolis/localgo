@@ -61,7 +61,6 @@ services:
 
       # Logging Configuration
       - LOCALSEND_LOG_LEVEL=${LOCALSEND_LOG_LEVEL:-info}
-      - LOCALSEND_VERBOSE=${LOCALSEND_VERBOSE:-false}
 
       # Paths (configured via volumes)
       - LOCALSEND_DOWNLOAD_DIR=/app/downloads

@@ -163,7 +163,19 @@ Share multiple files, protected by a PIN:
 localgo share --file report.pdf --file data.csv --pin 1234
 ```
 
-### 5. Show Device Info
+### 5. Pull Files from Another Device
+Download what another device is sharing:
+```bash
+localgo pull --from "MyPhone"
+```
+
+### 6. Receive from a Browser
+Start a dropzone any device can open in a browser:
+```bash
+localgo drop --pin 1234
+```
+
+### 7. Show Device Info
 Check your current configuration (alias, fingerprint, port, etc.):
 ```bash
 localgo info

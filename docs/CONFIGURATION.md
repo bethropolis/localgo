@@ -45,8 +45,14 @@ These can be passed before any subcommand.
 | `--daemon`, `-d` | Run server as a background daemon | `false` |
 | `--open` | Open download directory after transfer completes | `false` |
 | `--iface` | Multicast network interface name | — |
+| `--ipc` | Local control socket for third-party apps | `false` |
+| `--web-upload` | Enable the browser dropzone | `false` |
+| `--max-file-size` | Maximum size per received file | `0` |
+| `--max-total-size` | Maximum total size per session | `0` |
+| `--allow-subnet` | Restrict clients to CIDRs (repeatable) | (all) |
 
 ### `share` Flags
+
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--file` | Path to file or directory to share (repeatable) | — |
@@ -63,6 +69,10 @@ These can be passed before any subcommand.
 | `--zip` | Zip directories before sharing | `false` |
 | `--concurrency` | Max parallel uploads (0 = use default) | `0` |
 | `--iface` | Multicast network interface name | — |
+| `--once` | Stop after the first download | `false` |
+| `--expires` | Stop after a duration (e.g. `10m`) | — |
+| `--max-downloads` | Stop after N downloads | `0` |
+| `--rate-limit` | Download bandwidth cap (e.g. `10MB/s`) | — |
 
 ### `send` Flags
 | Flag | Description | Default |
@@ -77,8 +87,15 @@ These can be passed before any subcommand.
 | `--iface` | Multicast network interface name | — |
 | `--clipboard`, `-c` | Send current system clipboard text directly | `false` |
 | `--stdin` | Send text read from standard input (stdin) | `false` |
-| `--quick`, `-q` | Fast discovery mode (skip cache probe, multicast burst only) | `false` |
+| `--quick`, `-q` | Fast discovery mode (skip subnet scan) | `false` |
 | `--pin` | PIN for sender authentication | — |
+| `--zip`, `-z` | Zip directories before sending | `false` |
+| `--recursive`, `-r` | Send directories recursively | `false` |
+| `--exclude` | Glob patterns to skip | — |
+| `--name` | Filename for `--stdin` content | — |
+| `--verify` | Send SHA-256 digests | `false` |
+| `--retries` | Retries for transient failures | `2` |
+| `--rate-limit` | Upload bandwidth cap | — |
 
 ### `discover` Flags
 | Flag | Description | Default |
@@ -150,6 +167,9 @@ You can set these globally to avoid repeating flags.
 | `LOCALSEND_TLS_KEY` | Custom TLS private key file path | — |
 | `LOCALSEND_NOTIFICATION_CMD` | Custom notification display command | (auto-detected) |
 | `LOCALSEND_MAX_BODY_SIZE` | Max request body size in bytes (0 = unlimited) | `0` |
+| `LOCALSEND_MAX_FILE_SIZE` | Max size per received file (e.g. `500MB`; 0 = unlimited) | `0` |
+| `LOCALSEND_MAX_TOTAL_SIZE` | Max total size per transfer session (0 = unlimited) | `0` |
+| `LOCALSEND_ALLOWED_SUBNETS` | Comma-separated CIDRs allowed to reach the server (empty = all) | (all) |
 
 ### Docker-specific Variables
 | Variable | Description | Default |

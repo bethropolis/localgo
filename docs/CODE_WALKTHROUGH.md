@@ -24,7 +24,7 @@ Handles application configuration.
     - Manages the "Security Context" (TLS certificates).
     - Generates separate `RegisterDto` (discovery) and `InfoDto` (server info) structures.
     - `ProtocolVersion` constant set to `"2.2"`.
-- **`viper.go`**: Initializes Viper for YAML config file support and environment variable binding.
+- **`source.go`**: A small `Source` over `gopkg.in/yaml.v3` (replaces Viper) resolving values from overrides, `LOCALSEND_*` env vars, the YAML file, and defaults.
 - **`dto.go`**: DTO conversion methods (`ToMulticastDto`, `ToRegisterDto`, `ToInfoDto`).
 
 #### `pkg/server/`
@@ -82,6 +82,15 @@ CLI output utilities.
 #### `pkg/clipboard/`
 Cross-platform clipboard reading.
 - **`clipboard.go`**: Reads clipboard via CLI tools (pbpaste, wl-paste, xclip, xsel, Get-Clipboard) — CGo-free.
+
+#### `pkg/ratelimit/`
+Token-bucket bandwidth limiter (`NewReader`/`NewWriter`, shared limiter, context-aware).
+
+#### `pkg/pull/`
+Client for the reverse/download API used by `localgo pull`.
+
+#### `pkg/doctor/`
+Structured diagnostics for `localgo doctor`.
 
 #### `pkg/help/`
 Help text and version display.

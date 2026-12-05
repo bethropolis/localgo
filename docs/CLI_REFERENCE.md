@@ -44,6 +44,10 @@ localgo serve [flags]
 | `--open` | bool | false | Open download directory after transfer completes |
 | `--iface` | string | — | Multicast network interface name |
 | `--ipc` | bool | false | Local control socket for third-party apps (status, peers, approve/reject transfers) |
+| `--web-upload` | bool | false | Enable the browser dropzone (`GET /drop`) |
+| `--max-file-size` | string | 0 | Maximum size per received file (e.g. `500MB`, `2GiB`; 0 = unlimited) |
+| `--max-total-size` | string | 0 | Maximum total size per transfer session (0 = unlimited) |
+| `--allow-subnet` | stringSlice | — | Restrict clients to these CIDRs (repeatable; default allow all) |
 
 **IPC control socket (`--ipc`):** starts a Unix-domain socket (a 0700
 directory under the user cache dir, e.g. `~/.cache/localgo/ipc.sock`; on
@@ -130,6 +134,9 @@ localgo share --file FILE [flags]
 | `--http` | bool | false | Deprecated (HTTP is already the default for share) |
 | `--https` | bool | false | Use HTTPS with a self-signed certificate (browsers show a security warning) |
 | `--once` | bool | false | Stop sharing automatically after the first download completes |
+| `--expires` | string | — | Stop sharing after a duration (e.g. `10m`, `1h`) |
+| `--max-downloads` | int | 0 | Stop sharing after N completed downloads |
+| `--rate-limit` | string | — | Download bandwidth cap (e.g. `10MB/s`) |
 | `--pin` | string | — | PIN for authentication |
 | `--alias` | string | from config | Device alias |
 | `--auto-accept` | bool | false | Auto-accept incoming files without prompting |
@@ -150,6 +157,79 @@ localgo share --file mydir --zip
 localgo share --file document.pdf --https
 localgo share --file photo.jpg --once
 ```
+
+---
+
+## `localgo pull`
+
+Downloads shared files from another device that is running `serve` or
+`share` (the reverse/download side of the protocol). Alias: `download`.
+
+**Usage:**
+```bash
+localgo pull [flags]
+```
+
+**Flags:**
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--from` | string | — | Source device alias, IP, or `host:port` (omit to pick interactively) |
+| `--dir` | string | from config | Download directory |
+| `--pin` | string | — | PIN for the source device |
+| `--port` | int | from config | Source device port |
+| `--timeout` | int | 0 | Overall timeout in seconds (0 = none) |
+| `--all` | bool | false | Download all files without prompting |
+| `--file` | stringSlice | — | Only download files matching these globs |
+| `--concurrency` | int | 4 | Parallel downloads |
+| `--rate-limit` | string | — | Download bandwidth cap (e.g. `10MB/s`) |
+| `--json` | bool | false | Machine-readable NDJSON events on stdout |
+
+**Behavior:**
+- Verifies the device fingerprint (TOFU) and pins the TLS certificate.
+- Handles a `401` PIN challenge with one interactive retry.
+- Checks free space, sanitizes remote names, keeps every path inside the
+  download directory, and honours the configured conflict resolution.
+- Restores timestamps and verifies SHA-256 when the sender provides it.
+
+**Examples:**
+```bash
+localgo pull --from MyPhone
+localgo pull --from 192.168.1.42:53317 --all
+localgo pull --from NAS --file '*.tar.gz' --dir ./backups
+```
+
+---
+
+## `localgo drop`
+
+Starts a browser dropzone (`serve --web-upload`) so any device on the network
+can send files through a web page at `GET /drop`. Defaults to HTTP for browser
+compatibility.
+
+**Usage:**
+```bash
+localgo drop [flags]
+```
+
+**Flags:**
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--port` | int | from config | Port to run the server on |
+| `--dir` | string | from config | Download directory |
+| `--pin` | string | — | PIN for the dropzone |
+| `--auto-accept` | bool | false | Accept uploads without prompting |
+| `--expires` | string | — | Stop after a duration (e.g. `10m`) |
+| `--max-file-size` | string | — | Maximum file size (e.g. `500MB`) |
+| `--https` | bool | false | Serve over HTTPS (browsers warn) |
+| `--quiet` | bool | false | Quiet mode |
+
+**Examples:**
+```bash
+localgo drop --pin 1234
+localgo drop --dir ~/Downloads --expires 10m
+```
+
+In a headless environment `drop` requires `--pin` or `--auto-accept`.
 
 ---
 
@@ -177,14 +257,28 @@ Files may be passed positionally, with `--file` (repeatable), or both.
 | `--iface` | string | — | Multicast network interface name |
 | `--clipboard`, `-c` | bool | false | Send current system clipboard text directly |
 | `--stdin` | bool | false | Send text read from standard input (stdin) |
-| `--quick`, `-q` | bool | false | Fast discovery mode (skip cache probe, multicast burst only) |
+| `--quick`, `-q` | bool | false | Fast discovery mode (skip subnet scan) |
 | `--pin` | string | — | PIN for sender authentication |
-| `--zip`, `-z` | bool | false | Zip directories before sending (directories require `--zip`) |
+| `--zip`, `-z` | bool | false | Zip directories before sending |
+| `--recursive`, `-r` | bool | false | Send directories recursively without zipping |
+| `--exclude` | stringSlice | — | Glob patterns to skip when sending directories |
+| `--name` | string | — | Filename for `--stdin` content (forces file semantics) |
+| `--verify` | bool | false | Send SHA-256 digests for integrity verification |
+| `--retries` | int | 2 | Retries for transient upload failures |
+| `--rate-limit` | string | — | Upload bandwidth cap (e.g. `10MB/s`) |
 | `--json` | bool | false | Machine-readable NDJSON progress events on stdout |
 
-**Directories:** passing a directory without `--zip` is an error; with `--zip` it
-is compressed to a temporary archive named `<dir>.zip` and removed after the
-transfer.
+**Directories:** `--zip` compresses a directory to a temporary `<dir>.zip`;
+`-r/--recursive` sends the tree as-is (optionally filtered with `--exclude`).
+Without either flag a directory is an error. `--recursive` and `--zip` cannot
+be combined.
+
+**Binary stdin:** `--stdin` spools input to a temp file. Unnamed UTF-8 text up
+to 1 MiB keeps clipboard-message semantics; `--name` or binary/large input is
+sent as a real file the receiver saves to disk:
+```bash
+tar czf - . | localgo send --stdin --name backup.tar.gz --to NAS
+```
 
 **Machine-readable output (`--json`):** stdout carries only NDJSON events
 (`transfer_start`, `progress`, `file_complete`, `success`, `error`); progress
@@ -407,6 +501,87 @@ localgo stop
 - Sends `SIGTERM` (Unix) or kills the process (Windows).
 - Removes the PID file.
 - Polls for graceful exit up to 5 seconds before sending `SIGKILL`.
+
+---
+
+## `localgo ctl`
+
+Controls a running daemon started with `localgo serve --ipc`, talking to its
+Unix control socket.
+
+**Usage:**
+```bash
+localgo ctl <status|devices|pending|accept|reject|events|watch> [flags]
+```
+
+| Subcommand | Description |
+|------------|-------------|
+| `status` | Show daemon status |
+| `devices` | List peers known to the daemon |
+| `pending` | List transfers awaiting approval |
+| `accept <pendingId>` | Approve a transfer (unique prefix accepted) |
+| `reject <pendingId>` | Reject a transfer (unique prefix accepted) |
+| `events` | Stream events (`--last-id N` to resume) |
+| `watch` | Stream events and prompt to accept/reject |
+
+**Flags:** `--socket <path>` (default user cache dir), `--json`.
+
+If no socket exists the command reports:
+`no running LocalGo IPC server found at <path> (start one with 'localgo serve --ipc')`.
+
+---
+
+## `localgo trust`
+
+Manages `trusted_fingerprints` in the config file.
+
+**Usage:**
+```bash
+localgo trust <list|add|remove> [args]
+```
+
+| Subcommand | Description |
+|------------|-------------|
+| `list` | List trusted fingerprints (with cached alias/IP/last seen) |
+| `add <alias\|ip[:port]\|fingerprint>` | Trust a device (deduplicated, case-insensitive) |
+| `remove <alias\|fingerprint-prefix>` | Stop trusting a device |
+
+`add` accepts a full 64-char hex fingerprint directly, probes an address via
+`/info`, or resolves a cached alias. It confirms on a terminal unless `--yes`.
+
+---
+
+## `localgo doctor`
+
+Runs read-only diagnostics and prints an `ok`/`warn`/`fail` report.
+
+**Usage:**
+```bash
+localgo doctor [--json] [--port N]
+```
+
+Checks: config & TLS certificate (expiry), network interfaces, port
+availability (or a running server), multicast bind, download directory and
+free space, clipboard backend, notifications, and daemon/IPC status. Exits
+non-zero only when a check fails.
+
+---
+
+## `localgo integrate`
+
+Installs user-level file-manager integration ("Send with LocalGo").
+
+**Usage:**
+```bash
+localgo integrate <install|uninstall|status> [--dry-run] [--yes]
+```
+
+| Platform | What is installed |
+|----------|-------------------|
+| Linux | KDE Dolphin service menu, Nautilus script, XDG desktop action |
+| macOS | Finder Quick Action in `~/Library/Services` |
+| Windows | `SendTo` shortcut |
+| Android | Termux integration hints |
 
 ---
 

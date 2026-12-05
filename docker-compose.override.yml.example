@@ -12,7 +12,6 @@ services:
     # Use HTTP instead of HTTPS for local development
     environment:
       - LOCALSEND_FORCE_HTTP=true
-      - LOCALSEND_VERBOSE=true
       - LOCALSEND_LOG_LEVEL=debug
       - LOCALSEND_ALIAS=LocalGo-Dev
 
