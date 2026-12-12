@@ -3,6 +3,7 @@ package services
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bethropolis/localgo/pkg/model"
 )
@@ -262,5 +263,91 @@ func TestReceiveService_RemoveFileFromSession(t *testing.T) {
 	updatedSession = svc.GetSession()
 	if updatedSession != nil {
 		t.Error("Expected session to be nil after removing all files")
+	}
+}
+
+// newIdleTestSession creates a service with one two-file session and returns
+// the service, the session ID and the token for each file.
+func newIdleTestSession(t *testing.T) (*ReceiveService, string, map[string]string) {
+	t.Helper()
+	svc := NewReceiveService()
+	t.Cleanup(svc.Close)
+	sender := model.DeviceInfo{Alias: "Phone", IP: "192.168.1.20"}
+	files := map[string]model.FileDto{
+		"f1": {ID: "f1", FileName: "a.mov", Size: 100},
+		"f2": {ID: "f2", FileName: "b.mov", Size: 100},
+	}
+	session, err := svc.CreateSession(sender, files)
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	tokens := map[string]string{}
+	for id, f := range session.Files {
+		tokens[id] = f.Token
+	}
+	return svc, session.SessionID, tokens
+}
+
+func TestReceiveService_ExpireIdleSessions_ExpiresIdleSession(t *testing.T) {
+	svc, sessionID, _ := newIdleTestSession(t)
+
+	svc.expireIdleSessions(time.Now().Add(sessionIdleTimeout - time.Second))
+	if svc.GetSessionByID(sessionID) == nil {
+		t.Fatal("session expired before the idle timeout elapsed")
+	}
+
+	svc.expireIdleSessions(time.Now().Add(sessionIdleTimeout + time.Second))
+	if svc.GetSessionByID(sessionID) != nil {
+		t.Fatal("expected idle session to be expired")
+	}
+}
+
+// A batch that keeps transferring must not be cut off just because the
+// session was created more than sessionIdleTimeout ago.
+func TestReceiveService_ExpireIdleSessions_KeepsActiveLongSession(t *testing.T) {
+	svc, sessionID, tokens := newIdleTestSession(t)
+
+	// Pretend the session was created long ago.
+	svc.sessionMutex.Lock()
+	svc.sessions[sessionID].CreatedAt = time.Now().Add(-2 * sessionIdleTimeout)
+	svc.sessions[sessionID].LastActivity = time.Now().Add(-2 * sessionIdleTimeout)
+	svc.sessionMutex.Unlock()
+
+	// Recent activity: the first file finishes now.
+	if _, _, err := svc.ClaimFile(sessionID, "f1", tokens["f1"], "192.168.1.20"); err != nil {
+		t.Fatalf("ClaimFile failed: %v", err)
+	}
+	svc.CompleteFile(sessionID, "f1")
+
+	svc.expireIdleSessions(time.Now())
+	if svc.GetSessionByID(sessionID) == nil {
+		t.Fatal("session with recent activity was expired based on its creation time")
+	}
+
+	// The remaining file can still be claimed.
+	if _, _, err := svc.ClaimFile(sessionID, "f2", tokens["f2"], "192.168.1.20"); err != nil {
+		t.Fatalf("ClaimFile after long session failed: %v", err)
+	}
+}
+
+// A single file that takes longer than sessionIdleTimeout to upload must not
+// have its session removed underneath it.
+func TestReceiveService_ExpireIdleSessions_KeepsSessionWithUploadInProgress(t *testing.T) {
+	svc, sessionID, tokens := newIdleTestSession(t)
+
+	if _, _, err := svc.ClaimFile(sessionID, "f1", tokens["f1"], "192.168.1.20"); err != nil {
+		t.Fatalf("ClaimFile failed: %v", err)
+	}
+
+	svc.expireIdleSessions(time.Now().Add(2 * sessionIdleTimeout))
+	if svc.GetSessionByID(sessionID) == nil {
+		t.Fatal("session with an upload in progress was expired")
+	}
+
+	// Once the upload fails and nothing else happens, the session expires.
+	svc.FailFile(sessionID, "f1")
+	svc.expireIdleSessions(time.Now().Add(sessionIdleTimeout + time.Second))
+	if svc.GetSessionByID(sessionID) != nil {
+		t.Fatal("expected session to expire once idle with no upload in progress")
 	}
 }
