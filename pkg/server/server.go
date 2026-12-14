@@ -33,6 +33,7 @@ type Server struct {
 	receiveService  *services.ReceiveService
 	sendService     *services.SendService
 	registryService *services.RegistryService
+	nonceService    *services.NonceService
 	logger          *logging.Logger
 	historyLog      *history.Logger // closed in Shutdown()
 	shutdownCtx     context.Context
@@ -83,6 +84,7 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 	receiveService := services.NewReceiveService()
 	sendService := services.NewSendService()
 	registryService := services.NewRegistryService()
+	nonceService := services.NewNonceService()
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	runCtx, runCancel := context.WithCancel(context.Background())
 	return &Server{
@@ -91,6 +93,7 @@ func NewServer(cfg *config.Config, logger *logging.Logger) *Server {
 		receiveService:  receiveService,
 		sendService:     sendService,
 		registryService: registryService,
+		nonceService:    nonceService,
 		logger:          logger,
 		shutdownCtx:     shutdownCtx,
 		shutdownCancel:  shutdownCancel,
@@ -221,8 +224,18 @@ func (s *Server) configureRoutes() {
 	}
 	s.router.HandleFunc("POST /api/localsend/v1/prepare-upload", receiveHandler.PrepareUploadHandlerV1)
 	s.router.HandleFunc("POST /api/localsend/v2/prepare-upload", receiveHandler.PrepareUploadHandlerV2)
+	s.router.HandleFunc("POST /api/localsend/v3/prepare-upload", receiveHandler.PrepareUploadHandlerV2)
 	s.router.HandleFunc("POST /api/localsend/v2/upload", receiveHandler.UploadHandlerV2)
+	s.router.HandleFunc("POST /api/localsend/v3/upload", receiveHandler.UploadHandlerV2)
 	s.router.HandleFunc("POST /api/localsend/v2/cancel", receiveHandler.CancelHandler)
+	s.router.HandleFunc("POST /api/localsend/v3/cancel", receiveHandler.CancelHandler)
+
+	// Protocol v3 discovery (nonce exchange + register). Transfer endpoints
+	// above are aliased to the v2 handlers: the v3 DTOs differ only in the
+	// info block (token/hasWebInterface), which the handlers already accept.
+	v3Handler := handlers.NewV3Handler(s.config, s.registryService, s.sendService, s.nonceService, s.logger)
+	s.router.HandleFunc("POST /api/localsend/v3/nonce", v3Handler.NonceHandler)
+	s.router.HandleFunc("POST /api/localsend/v3/register", v3Handler.RegisterHandler)
 
 	// Download Handlers
 	downloadHandler := handlers.NewDownloadHandler(s.config, s.sendService, s.logger)
