@@ -34,6 +34,9 @@ type ActiveReceiveSession struct {
 	Sender    model.DeviceInfo
 	Files     map[string]ActiveFile
 	CreatedAt time.Time
+	// LastActivity is updated whenever a file is claimed, completed, failed or
+	// removed; sessions idle for longer than sessionIdleTimeout are expired.
+	LastActivity time.Time
 	Progress  *cli.MultiProgress
 }
 
@@ -69,7 +72,13 @@ func (s *ReceiveService) Close() {
 	})
 }
 
-// cleanupLoop periodically checks and expires stale sessions
+// sessionIdleTimeout is how long a receive session may go without any upload
+// activity before it is expired. It is measured from the last activity, not
+// from session creation, so large batches that take longer than this to
+// transfer are not cut off mid-way.
+const sessionIdleTimeout = 10 * time.Minute
+
+// cleanupLoop periodically checks and expires idle sessions
 func (s *ReceiveService) cleanupLoop() {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -77,20 +86,39 @@ func (s *ReceiveService) cleanupLoop() {
 		select {
 		case <-s.stopCh:
 			return
-		case <-ticker.C:
-			s.sessionMutex.Lock()
-			for id, session := range s.sessions {
-				if time.Since(session.CreatedAt) > 10*time.Minute {
-					if session.Progress != nil {
-						session.Progress.Abort()
-						go session.Progress.Wait()
-					}
-					delete(s.sessions, id)
-				}
-			}
-			s.sessionMutex.Unlock()
+		case now := <-ticker.C:
+			s.expireIdleSessions(now)
 		}
 	}
+}
+
+// expireIdleSessions removes sessions that have had no activity for longer
+// than sessionIdleTimeout. Sessions with a file currently uploading are kept,
+// since a single large file can take longer than the timeout to transfer.
+func (s *ReceiveService) expireIdleSessions(now time.Time) {
+	s.sessionMutex.Lock()
+	defer s.sessionMutex.Unlock()
+	for id, session := range s.sessions {
+		if session.hasUploadInProgress() || now.Sub(session.LastActivity) <= sessionIdleTimeout {
+			continue
+		}
+		if session.Progress != nil {
+			session.Progress.Abort()
+			go session.Progress.Wait()
+		}
+		delete(s.sessions, id)
+	}
+}
+
+// hasUploadInProgress reports whether any file in the session is being uploaded.
+// Caller must hold sessionMutex.
+func (session *ActiveReceiveSession) hasUploadInProgress() bool {
+	for _, f := range session.Files {
+		if f.State == FileUploading {
+			return true
+		}
+	}
+	return false
 }
 
 // CreateSession creates a new receive session.
@@ -118,6 +146,7 @@ func (s *ReceiveService) CreateSession(sender model.DeviceInfo, files map[string
 		Sender:    sender,
 		Files:     sessionFiles,
 		CreatedAt: time.Now(),
+		LastActivity: time.Now(),
 		Progress:  cli.NewMultiProgress(int64(len(files))),
 	}
 
@@ -157,6 +186,7 @@ func (s *ReceiveService) copySession(orig *ActiveReceiveSession) *ActiveReceiveS
 		Sender:    orig.Sender,
 		Files:     make(map[string]ActiveFile, len(orig.Files)),
 		CreatedAt: orig.CreatedAt,
+		LastActivity: orig.LastActivity,
 		Progress:  orig.Progress,
 	}
 	for k, v := range orig.Files {
@@ -209,6 +239,7 @@ func (s *ReceiveService) ClaimFile(sessionID, fileID, token, senderIP string) (m
 	}
 	file.State = FileUploading
 	session.Files[fileID] = file
+	session.LastActivity = time.Now()
 	return file.Dto, session.Sender, nil
 }
 
@@ -222,6 +253,7 @@ func (s *ReceiveService) CompleteFile(sessionID, fileID string) {
 		return
 	}
 	delete(session.Files, fileID)
+	session.LastActivity = time.Now()
 	sessionEmpty := len(session.Files) == 0
 	if sessionEmpty {
 		delete(s.sessions, sessionID)
@@ -249,6 +281,7 @@ func (s *ReceiveService) FailFile(sessionID, fileID string) {
 	}
 	file.State = FilePending
 	session.Files[fileID] = file
+	session.LastActivity = time.Now()
 }
 
 // GetSessionProgress returns the MultiProgress for a session (or nil).
@@ -286,6 +319,7 @@ func (s *ReceiveService) RemoveFileFromSession(sessionID, fileID string) {
 		return
 	}
 	delete(session.Files, fileID)
+	session.LastActivity = time.Now()
 	sessionEmpty := len(session.Files) == 0
 	if sessionEmpty {
 		delete(s.sessions, sessionID)
