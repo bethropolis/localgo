@@ -33,7 +33,7 @@ Trace features end-to-end across these boundaries:
   - DTO factories (`ToRegisterDto`, `ToInfoDto`, `ToMulticastDto`) enforce `--private` anonymization and must obtain fingerprints via `Config.GetFingerprint()` (so custom TLS certificates override the default cert hash).
 - **Server (`pkg/server/`):**
   - `server.go` mounts Go 1.22 method-patterned routes on `net/http.ServeMux` behind `securityMiddleware` (security headers + strict `Origin` validation).
-  - `handlers/`: discovery (`/info`, `/register`), receive (`/prepare-upload`, `/upload`, `/cancel`), download/web-share (`/prepare-download`, `/download`, `GET /`), transfer prompts (`prompt.go`), external approval registry (`pending.go`), post-receive hooks (`exec.go`), and JSONL history (`history_log.go`).
+  - `handlers/`: discovery (`/info`, `/register`, plus protocol v3 `/nonce` + `/register` in `v3.go` backed by `services.NonceService`), receive (`/prepare-upload`, `/upload`, `/cancel`), download/web-share (`/prepare-download`, `/download`, `GET /`), transfer prompts (`prompt.go`), external approval registry (`pending.go`), post-receive hooks (`exec.go`), and JSONL history (`history_log.go`).
   - `services/`: thread-safe transfer/peer state (`ReceiveService`, `SendService`, `RegistryService`).
 - **Send pipeline (`pkg/send/`):**
   - Tiered discovery (`PeerCache` → `static_peers` → multicast + HTTP `/register` listener → subnet scan, skipped in `fast`/`--quick` mode).

@@ -126,7 +126,7 @@ func (h *ReceiveHandler) PrepareUploadHandlerV2(w http.ResponseWriter, r *http.R
 		Version:     requestDto.Info.Version,
 		DeviceModel: requestDto.Info.DeviceModel,
 		DeviceType:  requestDto.Info.DeviceType,
-		Fingerprint: requestDto.Info.Fingerprint,
+		Fingerprint: requestDto.Info.EffectiveFingerprint(),
 		IP:          senderIP,
 	}
 

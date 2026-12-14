@@ -89,15 +89,30 @@ func (d *DeviceInfo) ToMulticastDto(announce bool) MulticastDto {
 
 // InfoDto represents the response for /info and /register endpoints.
 // Also used as the info block in prepare-upload requests (port + protocol required).
+//
+// The Token and HasWebInterface fields are the protocol v3 equivalents of
+// Fingerprint and Download. They are omitempty so v2 wire output is unchanged
+// when only the v2 fields are populated.
 type InfoDto struct {
-	Alias       string       `json:"alias"`
-	Version     string       `json:"version"`
-	DeviceModel *string      `json:"deviceModel"` // nullable
-	DeviceType  DeviceType   `json:"deviceType"`
-	Fingerprint string       `json:"fingerprint"`
-	Port        int          `json:"port,omitempty"`
-	Protocol    ProtocolType `json:"protocol,omitempty"`
-	Download    bool         `json:"download"`
+	Alias           string       `json:"alias"`
+	Version         string       `json:"version"`
+	DeviceModel     *string      `json:"deviceModel"` // nullable
+	DeviceType      DeviceType   `json:"deviceType"`
+	Fingerprint     string       `json:"fingerprint"`
+	Token           string       `json:"token,omitempty"`
+	Port            int          `json:"port,omitempty"`
+	Protocol        ProtocolType `json:"protocol,omitempty"`
+	Download        bool         `json:"download"`
+	HasWebInterface bool         `json:"hasWebInterface,omitempty"`
+}
+
+// EffectiveFingerprint returns the v2 fingerprint, falling back to the v3
+// token when a v3 peer populated only that field.
+func (d InfoDto) EffectiveFingerprint() string {
+	if d.Fingerprint != "" {
+		return d.Fingerprint
+	}
+	return d.Token
 }
 
 // RegisterDto represents the request body for /register endpoint (sent by the discoverer).
