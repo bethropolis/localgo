@@ -16,8 +16,8 @@ type FileTransferState int
 
 const (
 	FilePending   FileTransferState = iota // initial state after session creation
-	FileUploading                           // claim acquired, upload in progress
-	FileDone                                // upload completed or failed
+	FileUploading                          // claim acquired, upload in progress
+	FileDone                               // upload completed or failed
 )
 
 var (
@@ -37,7 +37,7 @@ type ActiveReceiveSession struct {
 	// LastActivity is updated whenever a file is claimed, completed, failed or
 	// removed; sessions idle for longer than sessionIdleTimeout are expired.
 	LastActivity time.Time
-	Progress  *cli.MultiProgress
+	Progress     *cli.MultiProgress
 }
 
 // ActiveFile represents a file in an active session.
@@ -142,12 +142,12 @@ func (s *ReceiveService) CreateSession(sender model.DeviceInfo, files map[string
 	}
 
 	session := &ActiveReceiveSession{
-		SessionID: sessionId,
-		Sender:    sender,
-		Files:     sessionFiles,
-		CreatedAt: time.Now(),
+		SessionID:    sessionId,
+		Sender:       sender,
+		Files:        sessionFiles,
+		CreatedAt:    time.Now(),
 		LastActivity: time.Now(),
-		Progress:  cli.NewMultiProgress(int64(len(files))),
+		Progress:     cli.NewMultiProgress(int64(len(files))),
 	}
 
 	s.sessions[sessionId] = session
@@ -182,12 +182,12 @@ func (s *ReceiveService) GetSessionByID(sessionID string) *ActiveReceiveSession 
 
 func (s *ReceiveService) copySession(orig *ActiveReceiveSession) *ActiveReceiveSession {
 	copySession := &ActiveReceiveSession{
-		SessionID: orig.SessionID,
-		Sender:    orig.Sender,
-		Files:     make(map[string]ActiveFile, len(orig.Files)),
-		CreatedAt: orig.CreatedAt,
+		SessionID:    orig.SessionID,
+		Sender:       orig.Sender,
+		Files:        make(map[string]ActiveFile, len(orig.Files)),
+		CreatedAt:    orig.CreatedAt,
 		LastActivity: orig.LastActivity,
-		Progress:  orig.Progress,
+		Progress:     orig.Progress,
 	}
 	for k, v := range orig.Files {
 		copySession.Files[k] = v
